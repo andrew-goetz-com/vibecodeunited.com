@@ -8,7 +8,7 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-uniform vec2 uRes;
+uniform vec2 uRes, uLook;
 uniform float uTime, uOpen, uTravel, uAudio, uFlash;
 uniform sampler2D uNoise;
 const vec3 ACC = vec3(.12, .87, 1.);
@@ -143,6 +143,7 @@ vec3 water(vec2 p, float t, float w, float strength) {
 void main() {
   vec2 screen = gl_FragCoord.xy / uRes - .5;
   vec2 p = screen * vec2(uRes.x/uRes.y, 1.);
+  p += uLook * vec2(.085,.045);
   // Dolly toward a point just above the threshold. Unlike a linear scale,
   // the perspective magnification accelerates as we cross the doorway.
   float distanceLeft = 1. - .978*uTravel*uTravel;
@@ -213,14 +214,14 @@ export function createScene(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   const u = {};
-  for (const name of ['uRes','uTime','uOpen','uTravel','uAudio','uFlash']) {
+  for (const name of ['uRes','uLook','uTime','uOpen','uTravel','uAudio','uFlash']) {
     u[name] = gl.getUniformLocation(program, name);
   }
   let lost = false, previous = 0, slowFrames = 0, pixelBudget = 980000;
   canvas.addEventListener('webglcontextlost', () => { lost = true; }, {once:true});
   return {
     get lost() { return lost || gl.isContextLost(); },
-    draw({time, open, travel, audio, flash}) {
+    draw({time, open, travel, audio, flash, look = [0,0]}) {
       if (lost || gl.isContextLost()) return;
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!width || !height) return;
@@ -240,6 +241,7 @@ export function createScene(canvas) {
         gl.viewport(0, 0, w, h);
       }
       gl.uniform2f(u.uRes, w, h);
+      gl.uniform2f(u.uLook, look[0], look[1]);
       gl.uniform1f(u.uTime, time);
       gl.uniform1f(u.uOpen, open);
       gl.uniform1f(u.uTravel, travel);

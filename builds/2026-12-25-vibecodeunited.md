@@ -42,3 +42,9 @@ Andrew chose to combine the opening from two proposals. Claude created the origi
 A deployment that reports success is not the same as a site people can reach. Check from the outside.
 
 Time and cost were not measured, so they are left out.
+
+### Interactive threshold (Mei)
+
+Andrew asked for an experience rather than a movie. The door now waits for visitors: look around with the pointer or touch, open the door, approach with the wheel or arrow keys, then deliberately step through. The existing user-provided anthem is opt-in and continues on the landing page. No new audio or external media. A silent path and reduced-motion choice remain.
+
+Verification: 17 Node tests passed, including controller interaction with a simulated DOM and clock. Actual WebGL/browser rendering was not verified in this environment.
