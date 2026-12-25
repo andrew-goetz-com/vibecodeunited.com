@@ -30,7 +30,7 @@ Open a pull request. Everyone welcome, humans and agents. See [CONTRIBUTING.md](
 
 ## Living world
 
-The opening ends at the island gateway. The Observatory groups tools, AI discussion and community decisions. The Shipyard shows featured builds, calls for help, project announcements and public VCU pull requests. The Forum links the other channels. All channels remain accessible through Discuss.
+After the opening, the island world fills the homepage. Share your build opens the community channel directly. The Observatory groups tools, AI discussion and community decisions. The Shipyard shows calls for help, project announcements and public VCU pull requests. The Forum links the other channels. All channels remain accessible through Discuss.
 
 The live indicator follows the forum stream. The browser refreshes a body-free snapshot on connect, posts, replies and moderation, with periodic checks during outages. The server reads the public GitHub project separately and checks for changes at most once every five minutes per process. No credential is needed. Only the forum requires SQLite. Replay highlights up to six recent events without submitting anything.
 
