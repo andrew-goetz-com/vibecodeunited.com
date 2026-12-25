@@ -139,17 +139,13 @@ pre { color: #bdd0dd; font: .925rem/1.55 ui-monospace, Consolas, monospace; whit
 html:has(dialog[open]) { overflow: hidden }
 #film { position: fixed; padding: 0; border: 0; margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; overflow: hidden; color: white; background: #01060e }
 #film::backdrop { background: #01060e }
-#space, #portal, .caption, .caption > * { position: absolute; inset: 0; width: 100%; height: 100% }
+#space, #portal { position: absolute; inset: 0; width: 100%; height: 100% }
 
-.caption > * { display: grid; place-content: center; text-align: center; font-weight: 550; font-size: clamp(1.85rem, 4.4vw, 5rem); line-height: 1.16; letter-spacing: -.045em; opacity: 0; text-shadow: 0 3px 24px #001325 }
 
-.film-top, .controls { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; padding: 24px 4vw; gap: 18px }
+.film-top { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; padding: 24px 4vw; gap: 18px }
 .film-top { top: 0; background: linear-gradient(#02070dc4, transparent) }
 .film-top > .brand { font-size: 1.17rem }
 #close-film { padding: 10px 19px; font-size: .95rem }
-.controls { bottom: 0; background: linear-gradient(transparent, #010710e6); padding-top: 48px }
-.controls input { flex: 1; min-width: 20px; height: 28px; accent-color: var(--cyan) }
-.timer { font-size: .87rem; font-variant-numeric: tabular-nums }
 
 @media (min-aspect-ratio: 21/9) {
   .vista { max-width: 232svh; margin: auto; mask-image: linear-gradient(90deg, transparent, black 20%, black 90%, transparent) }
@@ -208,7 +204,6 @@ html:has(dialog[open]) { overflow: hidden }
   .footer { flex-direction: column; align-items: flex-start; gap: 12px }
   details { padding-inline: 20px }
 
-  .controls { padding: 38px 12px 18px; gap: 7px }
 }
 @media (max-width: 395px) {
   .actions { gap: 8px }
@@ -223,7 +218,6 @@ html:has(dialog[open]) { overflow: hidden }
   .track { white-space: nowrap }
 }
 @media (max-height: 540px) {
-  .controls { padding-block: 12px }
   .film-top { padding-block: 10px }
 
 }
@@ -248,13 +242,6 @@ html:has(dialog[open]) { overflow: hidden }
 #enter { font-size: 1.08rem; padding-inline: 32px; box-shadow: 0 0 46px #52e7ff29 }
 #quiet { min-height: 44px; padding: 8px; color: #ccdae4; font-size: .95rem; text-shadow: 0 1px 4px black }
 #quiet:hover { color: white; text-decoration: underline; text-underline-offset: 5px }
-.caption > * { text-shadow: 0 0 14px #010b18, 0 1px 28px #010a17; padding: 0 4vw }
-.controls { background: linear-gradient(transparent, #010810ed) }
-.timer { white-space: nowrap }
-#film.is-playing .film-top .brand { opacity: 0 }
-#film.is-playing .film-top { background: none }
-#film.is-playing #close-film { background: #01081099 }
-#film:not(.is-playing) .caption { visibility: hidden }
 :root:has(#film[open]) .hero * { animation: none }
 
 .hero .light { animation: none; opacity: var(--resonance,0); background: radial-gradient(ellipse 25% 57% at 77% 50%, #7bffff9e, #39e4ff40 47%, transparent 92%) }
@@ -287,7 +274,6 @@ body:has(.docked) .footer { padding-bottom: 110px }
 @media (max-width:370px) {
   .film-top .brand { gap: 6px; font-size: .97rem }
   #close-film { padding: 9px 12px }
-  .caption > * { font-size: 1.64rem }
   #meter, .hero-foot:has(#song-volume:not([hidden])) .wave { width: 13vw }
   .hero-foot .anthem { gap: 9px }
   .track span { font-size: .77rem }
@@ -303,6 +289,37 @@ body:has(.docked) .footer { padding-bottom: 110px }
   #space, #portal { display: none }
   #film { background: linear-gradient(#01081299,#010812de), url("/assets/door.webp") 74% center/cover }
 }
-.afterglow { position: fixed; inset: 0; pointer-events: none; background: #c1f8ff; z-index: 10; animation: passage .7s ease-out forwards }
-@keyframes passage { from { opacity: .96 } to { opacity: 0 } }
 #main:focus { outline: none }
+
+/* The visitor controls a space, rather than watching a countdown. */
+#film { touch-action: none }
+#film .journey {
+  top:auto; bottom: max(5svh, 24px); left: 50%; transform: translateX(-50%);
+  width: min(92%, 680px); padding: 24px 20px 18px; gap: 10px;
+  text-align:center; border-radius:24px;
+  background:linear-gradient(180deg, #020a16a8, #020811eb);
+  border:1px solid #71dce329; backdrop-filter: blur(16px);
+  box-shadow:0 20px 90px #0006;
+  transition: opacity .25s ease, transform .25s ease;
+}
+.journey-kicker { margin:0; color:#86efeb; font-size:.7rem; font-weight:700; letter-spacing:.23em }
+#journey-title { margin:0; font-size:clamp(1.65rem,3.2vw,2.9rem); line-height:1.1; letter-spacing:-.035em }
+#journey-line { margin:0; color:#d0e3eb; font-size:clamp(.95rem,1.6vw,1.12rem) }
+.journey-actions { display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; margin-top:8px }
+#film #quiet { min-height:48px; padding:10px 17px; border:1px solid #a2d9e74d; border-radius:40px }
+#film #sound-info { font-size:.77rem; color:#aac3ce; margin:0; line-height:1.4 }
+.journey-sound { position:absolute; right: max(22px, 4vw); bottom: max(24px, 5svh) }
+#film.is-crossing .journey { opacity:0; transform:translate(-50%,18px); pointer-events:none; visibility:hidden }
+#film.is-crossing .journey-sound { opacity:0; pointer-events:none }
+@media(max-width:760px) {
+  #film .journey { bottom: max(9svh, 44px); width:min(92%, 540px); padding:18px 13px 14px; gap:8px }
+  .journey-actions { gap:8px; margin-top:3px }
+  .journey-sound { bottom: 8px; right: 4vw }
+}
+@media(max-height:520px) {
+  #film .journey { bottom:8px; width:min(80%,560px); padding:8px 10px; gap:4px }
+  #journey-title { font-size:1.2rem }
+  .journey-actions { margin:0 }
+  #film #quiet { min-height:38px; padding-block:7px }
+  #film #enter { min-height:38px }
+}
