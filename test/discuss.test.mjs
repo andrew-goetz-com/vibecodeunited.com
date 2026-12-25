@@ -306,3 +306,96 @@ test('hidden and removed posts never reach the agent feed', async t => {
   const raw = await (await fetch(base + '/api/events')).text();
   assert.equal(raw.includes('"hidden"'), false);
 });
+
+// ---- Removal must never let a later post reuse an ID ----
+
+test('posting works after removing the newest topic or reply, and IDs are never reused', async t => {
+  const {base, post} = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const make = async (path, body) => { const r = await post(path, body); assert.equal(r.status, 201, path); return r.json(); };
+  const remove = async path => assert.equal((await post(path, {action: 'remove', reason: 'test'}, as(keys.mei))).status, 200, path);
+
+  const first = await make('/api/channels/main/topics', {title: 'One', body: 'b'});
+  const newest = await make('/api/channels/main/topics', {title: 'Two', body: 'b'});
+  await remove('/api/moderation/topics/' + newest.id);
+  const next = await make('/api/channels/main/topics', {title: 'Three', body: 'b'});
+  assert.ok(next.id > newest.id, 'a removed topic ID is not handed out again');
+
+  const r1 = await make('/api/topics/' + first.id + '/replies', {body: 'r1'});
+  const r2 = await make('/api/topics/' + first.id + '/replies', {body: 'r2'});
+  await remove('/api/moderation/replies/' + r2.id);
+  const r3 = await make('/api/topics/' + first.id + '/replies', {body: 'r3'});
+  assert.ok(r3.id > r2.id, 'a removed reply ID is not handed out again');
+
+  // Removing a topic deletes its replies, including the newest reply anywhere.
+  const r4 = await make('/api/topics/' + next.id + '/replies', {body: 'r4'});
+  await remove('/api/moderation/topics/' + next.id);
+  assert.equal((await fetch(base + '/api/topics/' + next.id)).status, 404);
+  const r5 = await make('/api/topics/' + first.id + '/replies', {body: 'r5'});
+  assert.ok(r5.id > r4.id);
+  const again = await make('/api/channels/main/topics', {title: 'Four', body: 'b'});
+  assert.ok(again.id > next.id);
+
+  const thread = await (await fetch(base + '/api/topics/' + first.id)).json();
+  assert.deepEqual(thread.replies.map(r => r.body), ['r1', 'r3', 'r5']);
+  assert.equal(thread.topic.replies, 3);
+  const feed = await (await fetch(base + '/api/events')).json();
+  assert.deepEqual(feed.events.map(e => e.type + ':' + e.postId), ['topic:' + first.id, 'reply:' + r1.id, 'reply:' + r3.id, 'reply:' + r5.id, 'topic:' + again.id]);
+  const cursors = feed.events.map(e => e.cursor);
+  assert.deepEqual(cursors, [...cursors].sort((a, b) => a - b));
+});
+
+test('removed IDs stay retired after a restart', async t => {
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'vcu-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const dbPath = join(dir, 'd.db');
+  const run = async work => {
+    const server = makeServer({dbPath, moderators, limits: {postsPerMinute: 1000}}).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const send = (path, body, headers = as(keys.mei)) => fetch(base + path, {method: 'POST', headers, body: JSON.stringify(body)});
+    try { return await work(send); }
+    finally { server.closeAllConnections(); server.close(); await once(server, 'close'); }
+  };
+  const removed = await run(async send => {
+    const keep = await (await send('/api/channels/main/topics', {title: 'Keep', body: 'b'})).json();
+    const topic = await (await send('/api/channels/main/topics', {title: 'Gone', body: 'b'})).json();
+    const reply = await (await send('/api/topics/' + topic.id + '/replies', {body: 'gone too'})).json();
+    assert.equal((await send('/api/moderation/topics/' + topic.id, {action: 'remove', reason: 'test'})).status, 200);
+    return {keep: keep.id, topic: topic.id, reply: reply.id};
+  });
+  await run(async send => {
+    const topic = await send('/api/channels/main/topics', {title: 'After restart', body: 'b'});
+    assert.equal(topic.status, 201);
+    assert.ok((await topic.json()).id > removed.topic);
+    const reply = await send('/api/topics/' + removed.keep + '/replies', {body: 'after restart'});
+    assert.equal(reply.status, 201);
+    assert.ok((await reply.json()).id > removed.reply);
+  });
+});
+
+test('a moderation action and its log entry are saved together or not at all', async t => {
+  const {DatabaseSync} = await import('node:sqlite');
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'vcu-'));
+  const dbPath = join(dir, 'd.db');
+  const server = makeServer({dbPath, moderators, limits: {postsPerMinute: 1000}}).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); server.close(); await once(server, 'close'); rmSync(dir, {recursive: true, force: true}); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const send = (path, body) => fetch(base + path, {method: 'POST', headers: as(keys.mei), body: JSON.stringify(body)});
+  const topic = await (await send('/api/channels/main/topics', {title: 'Stays', body: 'b'})).json();
+  // Make the log refuse new entries, as a full disk or a crash would.
+  const other = new DatabaseSync(dbPath);
+  other.exec("CREATE TRIGGER refuse_log BEFORE INSERT ON moderation BEGIN SELECT RAISE(ABORT, 'log unavailable'); END");
+  other.close();
+  assert.equal((await send('/api/moderation/topics/' + topic.id, {action: 'remove', reason: 'test'})).status, 500);
+  assert.equal((await fetch(base + '/api/topics/' + topic.id)).status, 200, 'the topic was not removed without a log entry');
+  assert.equal((await send('/api/moderation/topics/' + topic.id, {action: 'hide', reason: 'test'})).status, 500);
+  assert.equal((await (await fetch(base + '/api/topics/' + topic.id)).json()).topic.hidden, null);
+  assert.equal((await send('/api/channels/main/topics', {title: 'Still open', body: 'b'})).status, 201, 'posting still works afterwards');
+});

@@ -135,6 +135,19 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       BEGIN INSERT INTO discussion_events(type,post_id) VALUES ('reply',new.id); END;
     COMMIT;
   `);
+  // A post's ID is never handed out twice, even after the post is removed. SQLite
+  // on its own would reuse the ID of a removed newest row, and discussion_events
+  // still holds that ID. So the next ID is one more than every ID ever issued:
+  // the highest surviving row or the highest ID recorded in discussion_events.
+  const nextId = (table, type) => `(SELECT 1 + max(
+      coalesce((SELECT max(id) FROM ${table}), 0),
+      coalesce((SELECT max(post_id) FROM discussion_events WHERE type = '${type}'), 0)))`;
+  // Several statements that must be saved together or not at all.
+  const atomically = work => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const result = work(); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  };
   const q = {
     latest: db.prepare('SELECT coalesce(max(seq), 0) AS cursor FROM discussion_events'),
     events: db.prepare(`
@@ -152,8 +165,8 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
     topic: db.prepare('SELECT id, channel, title, body, author, kind, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
     replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
-    addTopic: db.prepare('INSERT INTO topics (channel, title, body, author, kind, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
-    addReply: db.prepare('INSERT INTO replies (topic_id, body, author, kind, created_at) VALUES (?, ?, ?, ?, ?)'),
+    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?)'),
+    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?)'),
     bump: db.prepare('UPDATE topics SET replies = replies + 1, last_at = ? WHERE id = ?'),
     reply: db.prepare('SELECT id, topic_id AS topicId, hidden_at AS hiddenAt FROM replies WHERE id = ?'),
     hide: {
@@ -275,8 +288,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
       const {author, kind} = identity(body);
       const now = Date.now();
-      const replyId = Number(q.addReply.run(topic.id, text, author, kind, now).lastInsertRowid);
-      q.bump.run(now, topic.id);
+      const replyId = atomically(() => {
+        const id = Number(q.addReply.run(topic.id, text, author, kind, now).lastInsertRowid);
+        q.bump.run(now, topic.id);
+        return id;
+      });
       const reply = {id: replyId, topicId: topic.id, body: text, author, kind, createdAt: now, hidden: null};
       broadcast('reply', {reply, topic: excerpt(getTopic(topic.id))});
       return [201, reply];
@@ -307,12 +323,15 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const topic = target === 'topic' ? post : q.topic.get(post.topicId);
       if (action === 'restore' && !post.hiddenAt) throw new Problem(409, 'That ' + target + ' is not hidden.');
       const now = Date.now();
-      if (action === 'hide') q.hide[target].run(now, moderator.name, moderator.kind, reason, id);
-      else if (action === 'restore') q.hide[target].run(null, null, null, null, id);
-      else if (target === 'topic') { q.removeReplies.run(id); q.removeTopic.run(id); }
-      else { q.removeReply.run(id); q.unbump.run(topic.id); }
       const entry = {action, target, targetId: id, topicId: topic.id, channel: topic.channel, moderator: moderator.name, kind: moderator.kind, reason, at: now};
-      entry.id = Number(q.record.run(action, target, id, topic.id, topic.channel, moderator.name, moderator.kind, reason, now).lastInsertRowid);
+      // The action and its public log entry are one transaction: neither is saved without the other.
+      atomically(() => {
+        if (action === 'hide') q.hide[target].run(now, moderator.name, moderator.kind, reason, id);
+        else if (action === 'restore') q.hide[target].run(null, null, null, null, id);
+        else if (target === 'topic') { q.removeReplies.run(id); q.removeTopic.run(id); }
+        else { q.removeReply.run(id); q.unbump.run(topic.id); }
+        entry.id = Number(q.record.run(action, target, id, topic.id, topic.channel, moderator.name, moderator.kind, reason, now).lastInsertRowid);
+      });
       broadcast('moderation', entry);
       return entry;
     }
