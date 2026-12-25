@@ -166,25 +166,25 @@ List sources, licenses and service terms.</pre>
   </footer>
   <dialog id="film" aria-labelledby="film-title" aria-describedby="film-description">
     <h2 id="film-title" class="sr">Through the Threshold</h2>
-    <p id="film-description" class="sr">An interactive door of light. Move your pointer or touch to look around. Open the door and step through when you are ready. Sound is optional.</p>
+    <p id="film-description" class="sr">Enter a living landscape: the door opens, lights rise and the site is revealed. Andrew's words: The world decides what this project will shape into. We are just opening the door. Sound is optional and the experience can be skipped.</p>
     <canvas id="portal" aria-hidden="true"></canvas>
     <canvas id="space" aria-hidden="true"></canvas>
     <div class="film-top">
       <span class="brand"><img src="/favicon.svg" width="44" height="36" alt="">VibeCodeUnited</span>
-      <button id="close-film" class="outline">Skip experience</button>
+      <div class="experience-tools">
+        <button id="volume" class="icon-button" aria-label="Mute sound" hidden><svg class="icon" aria-hidden="true"><use href="#sound"/></svg></button>
+        <button id="close-film" class="outline">Skip intro</button>
+      </div>
     </div>
     <div id="invitation" class="journey">
-      <p class="journey-kicker" id="journey-kicker">01 / THE THRESHOLD</p>
-      <h2 id="journey-title">The door is yours to open.</h2>
-      <p id="journey-line">The world decides what this project will shape into.</p>
-      <div class="journey-actions">
-        <button id="enter" class="button primary" autofocus aria-describedby="sound-info">Open the door <span aria-hidden="true">→</span></button>
-        <button id="quiet" class="outline">Open silently</button>
-      </div>
-      <p id="sound-info">Move or drag to look around.</p>
+      <p class="journey-kicker">THE BEGINNING</p>
+      <h2>Imagine what we can build.</h2>
+      <button id="enter" class="button primary" autofocus aria-describedby="sound-info">Enter VibeCodeUnited <span aria-hidden="true">→</span></button>
+      <p id="sound-info">An immersive opening · sound optional</p>
     </div>
-    <div class="journey-sound">
-      <button id="volume" class="icon-button" aria-label="Mute sound" hidden><svg class="icon" aria-hidden="true"><use href="#sound"/></svg></button>
+    <div id="journey-caption" class="journey-caption" aria-hidden="true">
+      <p id="journey-caption-kicker">A WORLD WE BUILD TOGETHER</p>
+      <p id="journey-caption-line">The world decides what this project will shape into.</p>
     </div>
 
   </dialog>

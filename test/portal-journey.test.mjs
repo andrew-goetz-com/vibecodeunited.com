@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 
 // Small DOM adapter: runs the production controller with a controllable frame clock.
 // No browser dependency; the rendered WebGL scene is separately testable.
-test('portal stays open until visitors choose to cross, including silent and skip paths', () => {
+test('one click starts a responsive continuous opening; silent, skip and reduced motion', () => {
   function boot(reduced = false) {
     let now = 0, nextId = 1;
     const frames = new Map(), els = new Map(), draws = [];
@@ -48,7 +48,7 @@ test('portal stays open until visitors choose to cross, including silent and ski
     const sandbox={document,window,location:{hash:'#test'},scrollY:0,devicePixelRatio:1,
       matchMedia:q=>({matches:q.includes('reduced')?reduced:false,addEventListener(){}}),
       performance:{now:()=>now},requestAnimationFrame,cancelAnimationFrame:id=>frames.delete(id),
-      createScene:()=>({lost:false,draw:v=>draws.push(v)}),createAnthem:()=>anthem,
+      createScene:()=>({lost:false,draw:v=>draws.push(v)}),createAnthem:()=>anthem,INTRO_SECONDS:14.4,
       sessionStorage:{setItem(){}},setTimeout(){},clearTimeout(){},getComputedStyle:()=>({objectPosition:'50% 50%'})};
     const code=readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'');
     runInNewContext(code,sandbox);
@@ -63,20 +63,23 @@ test('portal stays open until visitors choose to cross, including silent and ski
   x.get('#film').fire('pointermove',{clientX:720,clientY:90});
   x.step(32);
   assert.ok(x.draws.at(-1).look[0]>0);
-  x.get('#quiet').fire('click');
+  x.get('#volume').fire('click');
   assert.equal(x.playCalls(),0);
-  for(let i=0;i<30;i++)x.step(50);
-  assert.ok(x.draws.at(-1).open>.95);
-  x.step(60_000);
+  x.get('#enter').fire('click');
+  assert.equal(x.playCalls(),0);
+  assert.equal(x.get('#film').dataset.phase,'journey');
+  for(let i=0;i<100;i++)x.step(50);
+  assert.ok(x.draws.at(-1).open>.8);
   assert.equal(x.get('#film').open,true);
   const before=x.draws.at(-1).travel;
-  x.get('#film').fire('wheel',{deltaY:90});
-  for(let i=0;i<12;i++)x.step(50);
+  for(let i=0;i<140;i++)x.step(50);
   assert.ok(x.draws.at(-1).travel>before);
-  x.get('#enter').fire('click');
-  x.step(900);
+  assert.equal(x.get('#film').open,true);
+  x.step(2500);
   assert.equal(x.get('#film').open,false);
   x.get('#watch').fire('click');
+  x.get('#volume').fire('click');
+  assert.equal(x.playCalls(),0);
   x.get('#enter').fire('click');
   assert.equal(x.playCalls(),1);
   x.get('#close-film').fire('click');
@@ -84,7 +87,7 @@ test('portal stays open until visitors choose to cross, including silent and ski
   const r=boot(true);
   assert.equal(r.get('#film').open,false);
   r.get('#watch').fire('click');
-  r.get('#quiet').fire('click');
+  r.get('#volume').fire('click');
   r.get('#enter').fire('click');
   assert.equal(r.get('#film').open,false);
 });
