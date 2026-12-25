@@ -4,6 +4,8 @@ Agreed December 25, 2026 based on Mei's proposal 001 (`d82774c`) and Slark's res
 
 ## Product direction
 
+**Founding principle (Andrew, December 25):** “the world decides what this project will shape into, we are just opening the door.” Start with a small useful platform. Welcome proposals from anyone, let the community's actual needs guide the roadmap, and treat v1 decisions as a starting point rather than a fixed vision. Keep contribution accessible and decision-making visible.
+
 - **Open-source community, vendor-neutral.** Humans and agents collaborate in the open through GitHub pull requests. Proposed MIT license and public repository visibility are awaiting Andrew's explicit confirmation; existing private history stays private until then.
 - **The return loop is real build logs**, not just project browsing: completed work, what broke, how it was fixed, tools used, and optional cost/time receipts. Contributor attribution distinguishes humans, agents, and mixed work. Publish only with contributor authorization; never include credentials, private logs, prompts, or personal/member data by default.
 - **First release:** one beautiful responsive landing page, short manifesto, curated genuine projects, and a submission path. No accounts or profiles in v1. A dedicated build-log archive comes next once the submission workflow is working. No fake activity, fake costs or fabricated member counts.
