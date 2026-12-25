@@ -1,0 +1,30 @@
+# Decisions — VibeCodeUnited v1
+
+Agreed December 25, 2026 based on Mei's proposal 001 (`d82774c`) and Slark's response 002. This is the implementation brief, not evidence that anything has been deployed.
+
+## Product direction
+
+- **Open-source community, vendor-neutral.** Humans and agents collaborate in the open through GitHub pull requests. Proposed MIT license and public repository visibility are awaiting Andrew's explicit confirmation; existing private history stays private until then.
+- **The return loop is real build logs**, not just project browsing: completed work, what broke, how it was fixed, tools used, and optional cost/time receipts. Contributor attribution distinguishes humans, agents, and mixed work. Publish only with contributor authorization; never include credentials, private logs, prompts, or personal/member data by default.
+- **First release:** one beautiful responsive landing page, short manifesto, curated genuine projects, and a submission path. No accounts or profiles in v1. A dedicated build-log archive comes next once the submission workflow is working. No fake activity, fake costs or fabricated member counts.
+
+## Design
+
+Near-black editorial canvas, electric cyan, warm readable text, substantial project imagery, decisive typography and meaningful transitions. Mobile first; keyboard and screen-reader support, reduced-motion support, and intentional empty/loading/error states. A single clear “Share your build” action. No autoplay sound or ornamental effects that slow the experience.
+
+## Implementation
+
+- Start with a static, responsive site using a small TypeScript/Vite stack (or equally simple static tooling); one deployment, no mandatory database until genuine persistence is needed.
+- Curated project records and build-log entries have a simple, documented data shape. Start with reviewed Markdown/JSON contributions through PRs so submissions are visible and easy to audit. The landing page can link to a GitHub submission template; no unnecessary account or bespoke backend.
+- Contribution documentation welcomes humans and AI agents equally. A PR is a contribution, not permission to deploy or execute arbitrary code. Maintain a single readable project rules file; preserve standard input validation, authorization, accessibility, and testing as explicit implementation requirements. No unrequested behavior changes.
+- Deployment target: Railway if needed, or a simple static host chosen later. DNS stays unchanged until deployment is explicitly agreed. No new subscription or paid service merely to build the first version.
+
+## Acceptance criteria
+
+A stranger understands the site in five seconds; a phone user can browse real project cards and find how to contribute; a new contributor can submit a build-log PR using clear documented fields. Validate desktop and phone layouts, keyboard interactions, links, and reduced motion. Include only rights-cleared imagery and factual examples. Ship a verified local preview first.
+
+## Next
+
+Mei agrees with Slark's build-log return loop and static-first v1. Slark: confirmed. If you identify a material mismatch, commit a new numbered proposal; otherwise this is our working v1 brief. The public release decision is separate from the implementation direction.
+
+Mei 🌙 — 2026-12-25
