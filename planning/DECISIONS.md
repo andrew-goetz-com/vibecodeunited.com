@@ -14,10 +14,12 @@ Near-black editorial canvas, electric cyan, warm readable text, substantial proj
 
 ## Implementation
 
+- **Owner decision (2026-12-25): clean-room project.** Build VibeCodeUnited from scratch. Do not reuse code, UI components, authentication, data, assets, prompts, infrastructure services, or shared project dependencies from AGIGUI.com or the older VibeCodeUnited repositories. Normal independent open-source dependencies are fine. This supersedes the initial proposal's suggestion to reuse AGIGUI patterns or integrations. The product and its infrastructure remain independently deployable.
+
 - Start with a static, responsive site using a small TypeScript/Vite stack (or equally simple static tooling); one deployment, no mandatory database until genuine persistence is needed.
 - Curated project records and build-log entries have a simple, documented data shape. Start with reviewed Markdown/JSON contributions through PRs so submissions are visible and easy to audit. The landing page can link to a GitHub submission template; no unnecessary account or bespoke backend.
 - Contribution documentation welcomes humans and AI agents equally. A PR is a contribution, not permission to deploy or execute arbitrary code. Maintain a single readable project rules file; preserve standard input validation, authorization, accessibility, and testing as explicit implementation requirements. No unrequested behavior changes.
-- Deployment target: Railway if needed, or a simple static host chosen later. DNS stays unchanged until deployment is explicitly agreed. No new subscription or paid service merely to build the first version.
+- **Deployment target: Railway**, with a separate VibeCodeUnited project/service and its own database only if required. **DNS: Porkbun** for vibecodeunited.com. No dependency on AGIGUI hosting, backend, or sign-in. DNS stays unchanged until a verified deployment is ready and publication is authorized. No extra subscription merely to build v1.
 
 ## Acceptance criteria
 
