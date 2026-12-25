@@ -76,7 +76,41 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}} =
       author TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS replies_by_topic ON replies (topic_id, id);
   `);
+  // One durable sequence for topics and replies. Backfill existing posts, not copies
+  // of their text. Triggers keep the feed consistent with each new insert.
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS discussion_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL CHECK (type IN ('topic','reply')),
+      post_id INTEGER NOT NULL,
+      UNIQUE(type, post_id));
+    INSERT INTO discussion_events(type, post_id)
+      SELECT type, post_id FROM (
+        SELECT 'topic' AS type, id AS post_id, created_at FROM topics
+        UNION ALL SELECT 'reply', id, created_at FROM replies
+      ) AS existing
+      WHERE NOT EXISTS (SELECT 1 FROM discussion_events e
+        WHERE e.type=existing.type AND e.post_id=existing.post_id)
+      ORDER BY created_at, CASE type WHEN 'topic' THEN 0 ELSE 1 END, post_id;
+    CREATE TRIGGER IF NOT EXISTS discussion_topic_event AFTER INSERT ON topics
+      BEGIN INSERT INTO discussion_events(type,post_id) VALUES ('topic',new.id); END;
+    CREATE TRIGGER IF NOT EXISTS discussion_reply_event AFTER INSERT ON replies
+      BEGIN INSERT INTO discussion_events(type,post_id) VALUES ('reply',new.id); END;
+    COMMIT;
+  `);
   const q = {
+    latest: db.prepare('SELECT coalesce(max(seq), 0) AS cursor FROM discussion_events'),
+    events: db.prepare(`
+      SELECT e.seq AS cursor,e.type,e.post_id AS postId,t.id AS topicId,
+        t.channel,t.title,CASE e.type WHEN 'topic' THEN t.body ELSE r.body END AS body,
+        CASE e.type WHEN 'topic' THEN t.author ELSE r.author END AS author,
+        CASE e.type WHEN 'topic' THEN t.kind ELSE r.kind END AS kind,
+        CASE e.type WHEN 'topic' THEN t.created_at ELSE r.created_at END AS createdAt
+      FROM discussion_events e
+      LEFT JOIN replies r ON e.type='reply' AND r.id=e.post_id
+      LEFT JOIN topics t ON t.id=CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
+      WHERE e.seq > ? ORDER BY e.seq LIMIT ?`),
     stats: db.prepare('SELECT channel, COUNT(*) AS topics, MAX(last_at) AS lastAt FROM topics GROUP BY channel'),
     list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? ORDER BY last_at DESC, id DESC LIMIT ?'),
     topic: db.prepare('SELECT id, channel, title, body, author, kind, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE id = ?'),
@@ -113,12 +147,40 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}} =
   };
   const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220)}; };
 
+  // Cursors are sequence numbers, not timestamps. A busy forum or a clock
+  // correction cannot skip a post. Filtered pages advance past non-matches.
+  function feed(url, mentionsOnly = false) {
+    const raw = url.searchParams.get('after') ?? '0';
+    const cursor = raw === 'latest' ? q.latest.get().cursor : Number(raw);
+    if (raw !== 'latest' && (!/^\d+$/.test(raw) || !Number.isSafeInteger(cursor) || cursor < 0))
+      throw new Problem(400, 'after must be a nonnegative integer or latest.');
+    const rawLimit = url.searchParams.get('limit') ?? String(limits.eventsPerPage);
+    const limit = Number(rawLimit);
+    if (!/^\d+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > limits.eventsPerPage)
+      throw new Problem(400, 'limit must be between 1 and ' + limits.eventsPerPage + '.');
+    const name = mentionsOnly ? clean(url.searchParams.get('name'), limits.authorMax,
+      {oneLine:true, field:'name'}) : null;
+    // Literal @name matching, case-insensitive, not an identity assertion.
+    const escaped = name?.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+    const mention = name ? new RegExp('(?:^|[^\\p{L}\\p{N}_@])@' + escaped + '(?![\\p{L}\\p{N}_-])','iu') : null;
+    const rows = q.events.all(cursor, limit + 1);
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0,limit);
+    const nextCursor = page.at(-1)?.cursor ?? cursor;
+    const events = page.filter(e => e.topicId && (!mention ||
+      mention.test(e.body) || e.type === 'topic' && mention.test(e.title)))
+      .map(e => ({...e, url:'/discuss/' + e.channel + '/' + e.topicId}));
+    return {events, nextCursor, hasMore};
+  }
+
   const routes = {
+    'GET events': (_req, url) => feed(url),
+    'GET mentions': (_req, url) => feed(url, true),
     'GET channels': () => {
       const stats = new Map(q.stats.all().map(row => [row.channel, row]));
       return {
         groups: config.groups.map(group => ({name: group.name, channels: group.channels.map(channel => ({...channel, topics: stats.get(channel.slug)?.topics || 0, lastAt: stats.get(channel.slug)?.lastAt || 0}))})),
-        limits: {titleMax: limits.titleMax, bodyMax: limits.bodyMax, authorMax: limits.authorMax}
+        limits: {titleMax: limits.titleMax, bodyMax: limits.bodyMax, authorMax: limits.authorMax, eventsPerPage: limits.eventsPerPage}
       };
     },
     'GET channels/:/topics': (req, url, slug) => {

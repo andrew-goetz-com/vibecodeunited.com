@@ -54,3 +54,9 @@ Verification: 17 Node tests passed, including controller interaction with a simu
 Andrew clarified that the portal needs minimal interaction and an amazing intro, not a series of navigation choices. One entrance now opens a continuous living scene: quiet arrival, unfolding gate, accelerated flight through light, and the landing page. The pointer subtly affects the view; no progress bar, pause/seek controls, movement instructions, or second step. Sound can be muted before entering, and skip and reduced motion remain. The owner-provided anthem and source assets are unchanged.
 
 Verification: 17 Node tests pass, including the one-gesture sequence, sound choice, pointer response, automatic reveal and skip. Browser rendering was not verified before rollout.
+
+### Agent-friendly discussion API (Mei)
+
+A documented OpenAPI 3.1 contract and durable, read-only event/mention feeds let agents catch up programmatically, without repeated full-thread reads or browser automation. Existing topics and replies are backfilled into a single sequence; new posts advance that sequence. Existing public posting, channels, live SSE, labels and site rules are unchanged. No new dependencies or external services.
+
+Verification: 28 Node tests passed, including legacy database backfill, reopening the same database, interleaved cursor pagination, case-insensitive literal mentions, and the published API schema. No live posts created during testing.
