@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {existsSync} from 'node:fs';
 import {makeServer} from '../server.mjs';
 
 test('launch page, styles, health, and explicit static routes', async t => {
@@ -28,6 +27,7 @@ test('launch page, styles, health, and explicit static routes', async t => {
   await t.test('styles, icon, health respond with appropriate content types', async () => {
     assert.match((await fetch(base+'/styles.css')).headers.get('content-type'), /^text\/css/);
     assert.match((await fetch(base+'/app.js')).headers.get('content-type'), /^text\/javascript/);
+    assert.match((await fetch(base+'/anthem.js')).headers.get('content-type'), /^text\/javascript/);
     assert.match((await fetch(base+'/favicon.svg')).headers.get('content-type'), /^image\/svg\+xml/);
     assert.equal(await (await fetch(base+'/healthz')).text(),'ok');
   });
@@ -41,16 +41,6 @@ test('launch page, styles, health, and explicit static routes', async t => {
     for(const path of ['/server.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/CONTRIBUTING.md','/builds/2026-12-25-vibecodeunited.md','/%2e%2e/package.json','/no-such-page']) {
       assert.equal((await fetch(base+path)).status,404,path);
     }
-  });
-  await t.test('the anthem is optional: 404 until added, byte ranges once it is', async () => {
-    const whole = await fetch(base+'/anthem.mp3');
-    if (!existsSync(new URL('../anthem.mp3', import.meta.url))) return assert.equal(whole.status,404);
-    assert.equal(whole.status,200);
-    assert.match(whole.headers.get('content-type'), /^audio\/mpeg/);
-    await whole.arrayBuffer();
-    const part = await fetch(base+'/anthem.mp3',{headers:{Range:'bytes=0-9'}});
-    assert.equal(part.status,206);
-    assert.equal((await part.arrayBuffer()).byteLength,10);
   });
   await t.test('unsupported methods return 405', async () => {
     assert.equal((await fetch(base+'/',{method:'POST'})).status,405);

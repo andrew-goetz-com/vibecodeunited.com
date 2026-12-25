@@ -1,18 +1,16 @@
 // VibeCodeUnited — the opening sequence, the live door scene and the anthem player.
+// The anthem itself is in anthem.js.
 // No dependencies and no build step. If anything here fails, the plain page still works.
 
-const ANTHEM = {
-  title: 'Vibe Code United',
-  page: 'https://suno.com/song/672710c1-678d-405f-abc1-534559276b7a',
-  // Served by server.mjs when anthem.mp3 exists in the repository. Until then the
-  // player links out to the song instead, and the opening plays without sound.
-  src: '/anthem.mp3'
-};
+import {createAnthem} from './anthem.js';
+
+const SCORE = 'https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/anthem.js';
 
 // Opening timeline, in seconds after the visitor opens the door.
 const OPEN_KEYS = [[0, .015], [1.2, .03], [4, .1], [8, .55], [11.5, 1]];
-const T_PUSH = 11.8;
-const T_END = 14;
+// The anthem's drop lands on its seventh bar, 14.4 seconds in. T_END meets it there.
+const T_PUSH = 12;
+const T_END = 14.5;
 const LINES = [
   {from: .8, to: 3.6, text: 'December 25, 2026', small: true},
   {from: 4, to: 8.2, text: 'The world decides what this project will shape into.'},
@@ -217,77 +215,6 @@ function createScene(canvas) {
   };
 }
 
-function createAnthem() {
-  const audio = new Audio();
-  audio.preload = 'none';
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  let ctx, analyser, gain, data, available = false, level = 0;
-  const listeners = new Set();
-  const emit = () => listeners.forEach(fn => fn());
-  const graph = () => {
-    if (ctx || !AudioCtx) return;
-    try {
-      ctx = new AudioCtx();
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = .78;
-      gain = ctx.createGain();
-      ctx.createMediaElementSource(audio).connect(analyser);
-      analyser.connect(gain);
-      gain.connect(ctx.destination);
-      data = new Uint8Array(analyser.frequencyBinCount);
-    } catch { ctx = analyser = gain = null; }
-  };
-  audio.addEventListener('error', () => { available = false; emit(); });
-  fetch(ANTHEM.src, {method: 'HEAD'}).then(r => { available = r.ok; emit(); }).catch(() => {});
-  for (const type of ['play', 'pause', 'ended', 'timeupdate']) audio.addEventListener(type, emit);
-  return {
-    page: ANTHEM.page,
-    title: ANTHEM.title,
-    onChange: fn => listeners.add(fn),
-    get available() { return available; },
-    get playing() { return !audio.paused && !audio.ended; },
-    get progress() { return audio.duration ? audio.currentTime / audio.duration : 0; },
-    play({fade = false} = {}) {
-      if (!available) return;
-      if (!audio.src) audio.src = ANTHEM.src;
-      graph();
-      if (ctx && ctx.state === 'suspended') ctx.resume();
-      if (gain) {
-        const now = ctx.currentTime;
-        gain.gain.cancelScheduledValues(now);
-        gain.gain.setValueAtTime(fade ? .0001 : 1, now);
-        if (fade) gain.gain.exponentialRampToValueAtTime(1, now + 3);
-      }
-      if (audio.ended) audio.currentTime = 0;
-      audio.play().catch(() => {});
-    },
-    pause() { audio.pause(); },
-    toggle() { this.playing ? this.pause() : this.play(); },
-    // Fills `bands` with 0..1 values and returns the smoothed low-end energy.
-    sample(bands, time) {
-      if (!this.playing) { level *= .92; if (bands) bands.fill(0); return level; }
-      if (analyser) {
-        analyser.getByteFrequencyData(data);
-        let low = 0;
-        for (let i = 0; i < 6; i++) low += data[i];
-        low /= 6 * 255;
-        level = Math.max(level * .9, low * low);
-        if (bands) for (let b = 0; b < bands.length; b++) {
-          const from = Math.floor(2 + b * b * 2.2), to = from + 3 + b * 2;
-          let sum = 0;
-          for (let i = from; i < to; i++) sum += data[i];
-          bands[b] = sum / ((to - from) * 255);
-        }
-      } else {
-        level = .25 + .2 * Math.sin(time * 2.1);
-        if (bands) for (let b = 0; b < bands.length; b++) bands[b] = .35 + .3 * Math.sin(time * (3 + b) + b);
-      }
-      return level;
-    }
-  };
-}
-
 function buildPlayer(anthem) {
   const box = el('div', 'anthem');
   box.setAttribute('role', 'group');
@@ -302,8 +229,8 @@ function buildPlayer(anthem) {
   bars.setAttribute('aria-hidden', 'true');
   const barEls = Array.from({length: 5}, () => bars.appendChild(el('i')));
   const link = el('a', 'anthem-link', '↗');
-  link.href = anthem.page;
-  link.setAttribute('aria-label', 'Open the anthem on Suno');
+  link.href = SCORE;
+  link.setAttribute('aria-label', 'Read the anthem\'s source code');
   const progress = el('div', 'anthem-progress');
   const fill = progress.appendChild(el('i'));
   box.append(toggle, meta, bars, link, progress);
@@ -321,16 +248,18 @@ function buildPlayer(anthem) {
     box.classList.toggle('playing', playing);
     box.classList.toggle('offline', !anthem.available);
     root.classList.toggle('has-anthem', anthem.available);
-    title.textContent = anthem.available ? anthem.title : 'Listen on Suno';
+    title.textContent = anthem.available ? anthem.title : 'Read the score';
     toggle.setAttribute('aria-label', playing ? 'Pause the anthem' : 'Play the anthem');
-    fill.style.transform = `scaleX(${anthem.progress})`;
-    for (const a of pageLinks) a.textContent = !anthem.available ? 'Listen to the anthem ↗' : playing ? 'Pause the anthem ❙❙' : 'Play the anthem ♪';
+    for (const a of pageLinks) a.textContent = !anthem.available ? 'Read the anthem ↗' : playing ? 'Pause the anthem ❙❙' : 'Play the anthem ♪';
   };
   anthem.onChange(update);
   update();
   return {
     bands: new Float32Array(5),
-    paint(bands) { for (let i = 0; i < barEls.length; i++) barEls[i].style.transform = `scaleY(${(.18 + bands[i] * .82).toFixed(3)})`; }
+    paint(bands) {
+      for (let i = 0; i < barEls.length; i++) barEls[i].style.transform = `scaleY(${(.18 + bands[i] * .82).toFixed(3)})`;
+      fill.style.transform = `scaleX(${anthem.progress.toFixed(4)})`;
+    }
   };
 }
 
@@ -388,7 +317,7 @@ function start() {
     tStart = performance.now() / 1000;
     root.classList.add('intro-play');
     intro.skip.focus({preventScroll: true});
-    if (withSound) anthem.play({fade: true});
+    if (withSound) anthem.play();
   };
   const skip = () => {
     if (mode === 'hero') return;
@@ -427,7 +356,7 @@ function start() {
     requestAnimationFrame(frame);
     if (document.hidden) return;
     const time = now / 1000;
-    view.audio = anthem.sample(player.bands, time);
+    view.audio = anthem.sample(player.bands);
     if (anthem.playing) player.paint(player.bands);
     if (!visible && mode === 'hero') return;
 
@@ -475,7 +404,7 @@ function start() {
     const tick = now => {
       requestAnimationFrame(tick);
       if (document.hidden || !anthem.playing) return;
-      anthem.sample(player.bands, now / 1000);
+      anthem.sample(player.bands);
       player.paint(player.bands);
     };
     requestAnimationFrame(tick);
