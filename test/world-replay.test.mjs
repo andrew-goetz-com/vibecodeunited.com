@@ -18,7 +18,9 @@ function boot() {
     append(...items) { this.children.push(...items); }
     replaceChildren(...items) { this.children = items; }
   }
+  const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const get = key => {
+    if (key.startsWith('#') && !html.includes('id="' + key.slice(1) + '"')) return null;
     if (!elements.has(key)) elements.set(key,new Node());
     return elements.get(key);
   };

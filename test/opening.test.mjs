@@ -18,8 +18,7 @@ test('cinematic landing and media', async t => {
     assert.match(html, /Skip intro/);
     assert.match(html, /vcu-seen/);
     assert.match(html, /prefers-reduced-motion/);
-    assert.match(html, /Respect copyright and terms of service/);
-    assert.match(html, /No Skynet/);
+    assert.match(html, /id="journey-caption-line">The world decides what this project will shape into\./);
     for (const file of ['anthem.mp3','assets/threshold.mp3','ASSETS.md','AGENTS.md']) {
       assert.equal((await fetch(base+'/'+file)).status, 404, file);
     }

@@ -19,9 +19,8 @@ const channelZone = slug => ['lab','yard'].find(key => zones[key].channels.inclu
 const repository = $('.github').href;
 const replay = $('#replay');
 let replayTimer, sequence = [], position = 0;
-const builds = [...document.querySelectorAll('.projects article')];
 let zone, world, projects, online = false;
-let mutedMotion = false, visible = true, clearView = false;
+let mutedMotion = false, clearView = false;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -103,13 +102,6 @@ function drawPanel() {
   if (!zone) return;
   const destinations = $('#destinations');
   const links = [];
-  if (zone === 'yard') {
-    for (const build of builds) {
-      const a = link(build.querySelector('a').href,build.querySelector('h3').textContent);
-      a.append(build.querySelector('img').cloneNode());
-      links.push(a);
-    }
-  }
   if (zone !== 'all') {
     for (const c of world?.channels ?? []) {
       if (channelZone(c.slug) !== zone) continue;
@@ -192,15 +184,13 @@ function render() {
     replay.hidden = !rows.length;
     renderList($('#recent'),rows,link('/discuss', world ? 'Start a conversation in the Forum' : 'Explore discussions'));
   }
-  renderList($('#submissions'), threads.filter(e => e.channel === 'show-your-build').slice(0,3),
-    link('/discuss/show-your-build','Browse the build channel'));
   const counts = {lab:0,forum:0,yard:0};
   for (const channel of world?.channels ?? []) counts[channelZone(channel.slug)] += channel.topics;
   for (const pin of pins) {
     const key = pin.dataset.zone;
     const count = counts[key];
-    const label = key === 'yard' ? builds.length + ' featured builds' :
-      world ? count + (count === 1 ? ' topic' : ' topics') : key === 'lab' ? 'Tools & ideas' : 'Community';
+    const label = world ? count + (count === 1 ? ' topic' : ' topics') :
+      {lab:'Tools & ideas',forum:'Community',yard:'Projects & code'}[key];
     pin.querySelector('small').textContent = label;
   }
   drawStatus();
@@ -245,7 +235,7 @@ const motionButton = $('#motion');
 function animate() {
   const stop = mutedMotion || reduced.matches;
   root.classList.toggle('paused',stop);
-  sky.run(!stop && visible && !film.open && !document.hidden);
+  sky.run(!stop && !film.open && !document.hidden);
   motionButton.hidden = reduced.matches || !sky.available;
   motionButton.title = stop ? 'Resume animation' : 'Pause animation';
   motionButton.setAttribute('aria-label',motionButton.title);
@@ -257,10 +247,7 @@ const clear = $('#clear');
 clear.hidden = false;
 function clean(enabled) {
   clearView = enabled;
-  if (enabled) {
-    stopReplay();
-    window.scrollTo({top:0,behavior:'instant'});
-  }
+  if (enabled) stopReplay();
   root.classList.toggle('clean',enabled);
   clear.setAttribute('aria-pressed',String(enabled));
   clear.title = enabled ? 'Show interface' : 'Hide interface';
@@ -279,18 +266,12 @@ function setAmbience(on) {
 ambience.onclick = () => setAmbience(ambience.getAttribute('aria-pressed') !== 'true');
 $('#watch').addEventListener('click', () => { stopReplay(); setAmbience(false); animate(); });
 film.addEventListener('close',animate);
-if ('IntersectionObserver' in window) {
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    if (!visible) { stopReplay(); setAmbience(false); clean(false); }
-    animate();
-  }).observe($('.hero'));
-}
+
 animate();
 
 const flares = new Map();
 function lightUp(key) {
-  if (film.open || !visible || document.hidden) return;
+  if (film.open || document.hidden) return;
   sound.cue('post',zones[key].pan);
   if (mutedMotion || reduced.matches) return;
   sky.pulse(key);

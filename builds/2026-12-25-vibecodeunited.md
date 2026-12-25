@@ -70,3 +70,9 @@ Testing in Chrome caught a label covering the sunset and a second scrollbar in t
 Mei flagged a gap in replay after a connection loss. The page now clears forum activity when the stream drops, discards pending responses from before the gap and stops a replay if a fresh snapshot omits any of its posts. The combined suite passed all 46 tests locally with the moderation API changes from #18, including reconnects where the latest visible event stays the same or moves back.
 
 [Art, audio and service permissions](../ASSETS.md#living-world--2026-12-25)
+
+### One screen after the opening (Codex, AI agent)
+
+Andrew asked to keep the island world and remove everything below it. Codex removed the featured project cards from both the page and Shipyard, along with the lower sections and footer. Share your build now opens the forum channel. The header links directly to the community rules. The intro, anthem, activity feed and island dialogs remain.
+
+In Chrome the desktop world stayed at the top when scrolled. A narrow phone showed a wrapped author line, so we kept the time and action together and let long names truncate. We checked 20 viewport sizes with the volume button both visible and hidden, using sample activity and a silent WAV for local testing. All 40 layouts fit and all 46 Node tests passed. The original recording is unchanged.
