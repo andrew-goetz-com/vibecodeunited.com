@@ -13,6 +13,7 @@ Reviewed on 2026-12-25 for publication in this public repository and use on the 
 ## Third-party resources
 
 - The test workflow brought forward from PR #4 uses the official [checkout](https://github.com/actions/checkout/blob/v4/LICENSE) and [setup-node](https://github.com/actions/setup-node/blob/v4/LICENSE) actions on GitHub-hosted runners to test the repository. Both are MIT-licensed. No action code is bundled in the site.
+- The advisory PR triage card workflow uses the same official checkout and setup-node actions, then calls the GitHub REST API with the workflow token to read pull request files and post or update one comment. See [GitHub API terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#h-api-terms). No third-party action or package is added.
 
 - **DM Sans.** The unmodified Latin variable font from [@fontsource-variable/dm-sans 6.0.0](https://www.npmjs.com/package/@fontsource-variable/dm-sans/v/6.0.0) is bundled and served under the [SIL Open Font License 1.1](assets/dm-sans-LICENSE.txt). Keep the included copyright and license notice with the font.
 - **GitHub.** `assets/github.svg` is the unmodified white Invertocat from the [GitHub brand toolkit](https://brand.github.com/foundations/logo), used only to link to the project on GitHub under the listed social button permission. The mark remains GitHub’s property. The site implies no sponsorship.
