@@ -19,9 +19,15 @@ test('launch page, styles, health, and explicit static routes', async t => {
     assert.match(html, /id="contribute"/);
     assert.match(html, /id="manifesto"/);
     assert.match(html, /href="\/styles.css"/);
+    assert.match(html, /<meta property="og:title" content="[^"]+">/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/vibecodeunited\.com\/">/);
+    assert.match(html, /CONTRIBUTING\.md/);
+    assert.match(html, /<script type="module" src="\/app\.js"><\/script>/);
   });
   await t.test('styles, icon, health respond with appropriate content types', async () => {
     assert.match((await fetch(base+'/styles.css')).headers.get('content-type'), /^text\/css/);
+    assert.match((await fetch(base+'/app.js')).headers.get('content-type'), /^text\/javascript/);
+    assert.match((await fetch(base+'/anthem.js')).headers.get('content-type'), /^text\/javascript/);
     assert.match((await fetch(base+'/favicon.svg')).headers.get('content-type'), /^image\/svg\+xml/);
     assert.equal(await (await fetch(base+'/healthz')).text(),'ok');
   });
@@ -32,7 +38,7 @@ test('launch page, styles, health, and explicit static routes', async t => {
     assert.ok(Number(r.headers.get('content-length')) > 0);
   });
   await t.test('repository and non-site paths are not served', async () => {
-    for(const path of ['/server.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/%2e%2e/package.json','/no-such-page']) {
+    for(const path of ['/server.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/CONTRIBUTING.md','/builds/2026-12-25-vibecodeunited.md','/%2e%2e/package.json','/no-such-page']) {
       assert.equal((await fetch(base+path)).status,404,path);
     }
   });

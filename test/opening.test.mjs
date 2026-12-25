@@ -10,15 +10,19 @@ test('cinematic landing and media', async t => {
   const base = 'http://127.0.0.1:' + server.address().port;
   const html = await (await fetch(base)).text();
 
-  await t.test('the anthem stays on Suno and the effects do not autoplay', async () => {
-    const anthem = 'https://suno.com/song/672710c1-678d-405f-abc1-534559276b7a';
-    assert.equal(html.split('href="' + anthem + '"').length - 1, 2);
-    assert.doesNotMatch(html, /<(iframe|embed)\b|\bautoplay\b|src="https?:/i);
-    assert.match(html, /<audio preload="none" src="\/assets\/threshold.mp3">/);
+  await t.test('the original score plays locally after an explicit choice', async () => {
+    assert.doesNotMatch(html, /suno\.com|<(audio|iframe|embed)\b|\bautoplay\b|src="https?:/i);
     assert.match(html, /<dialog id="film"/);
+    assert.match(html, /id="enter"/);
+    assert.match(html, /Enter without sound/);
+    assert.match(html, /Skip intro/);
+    assert.match(html, /vcu-seen/);
+    assert.match(html, /prefers-reduced-motion/);
     assert.match(html, /Respect copyright and terms of service/);
-    assert.equal((await fetch(base+'/anthem.mp3')).status, 404);
-    assert.equal((await fetch(base+'/ASSETS.md')).status, 404);
+    assert.match(html, /No Skynet/);
+    for (const file of ['anthem.mp3','assets/threshold.mp3','ASSETS.md','AGENTS.md']) {
+      assert.equal((await fetch(base+'/'+file)).status, 404, file);
+    }
   });
 
   await t.test('local art, font, license and script are available', async () => {
@@ -30,23 +34,17 @@ test('cinematic landing and media', async t => {
       assert.equal(res.headers.get('content-type').split(';')[0], type);
       assert.ok(Number(res.headers.get('content-length')) > 0);
     }
-    assert.match((await fetch(base+'/opening.js')).headers.get('content-type'), /^text\/javascript/);
+    for (const file of ['app.js','portal.js','anthem.js']) {
+      assert.match((await fetch(base+'/'+file)).headers.get('content-type'), /^text\/javascript/);
+    }
   });
 
-  await t.test('effects support seeking, suffix ranges and out-of-bounds requests', async () => {
-    const url = base + '/assets/threshold.mp3';
-    const response = await fetch(url);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    assert.equal(response.headers.get('content-type'), 'audio/mpeg');
-    assert.equal(response.headers.get('accept-ranges'), 'bytes');
-    for (const [range, start, end] of [['0-1',0,2],['-24',bytes.length-24,bytes.length],['200-',200,bytes.length]]) {
-      const res = await fetch(url, {headers:{range:'bytes=' + range}});
-      assert.equal(res.status, 206);
-      assert.equal(res.headers.get('content-range'), 'bytes ' + start + '-' + (end-1) + '/' + bytes.length);
-      assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes.subarray(start,end));
-    }
-    const res = await fetch(url, {headers:{range:'bytes=99999999-'}});
-    assert.equal(res.status, 416);
-    assert.equal(res.headers.get('content-range'), 'bytes */' + bytes.length);
+  await t.test('the film and score share a clock and the seventh bar reveal', async () => {
+    const script = await (await fetch(base+'/app.js')).text();
+    const {BAR} = await import('../anthem.js');
+    const max = Number(html.match(/type="range"[^>]+max="([\d.]+)"/)[1]);
+    assert.ok(Math.abs(max - BAR * 6) < 1e-9);
+    assert.match(script, /const drop = BAR \* 6;/);
+    assert.match(script, /time = anthem\.currentTime/);
   });
 });
