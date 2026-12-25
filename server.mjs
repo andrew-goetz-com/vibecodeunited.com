@@ -12,6 +12,7 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/discuss', ['discuss.html', 'text/html; charset=utf-8']],
   ['/discuss.css', ['discuss.css', 'text/css; charset=utf-8']],
+  ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
   ['/discuss.js', ['discuss.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/portal.js', ['portal.js', 'text/javascript; charset=utf-8']],
