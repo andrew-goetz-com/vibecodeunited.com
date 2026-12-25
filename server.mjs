@@ -7,6 +7,15 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/portal.js', ['portal.js', 'text/javascript; charset=utf-8']],
+  ['/anthem.js', ['anthem.js', 'text/javascript; charset=utf-8']],
+  ['/assets/door.webp', ['assets/door.webp', 'image/webp']],
+  ['/assets/knight.webp', ['assets/knight.webp', 'image/webp']],
+  ['/assets/agents.webp', ['assets/agents.webp', 'image/webp']],
+  ['/assets/dm-sans.woff2', ['assets/dm-sans.woff2', 'font/woff2']],
+  ['/assets/dm-sans-LICENSE.txt', ['assets/dm-sans-LICENSE.txt', 'text/plain; charset=utf-8']],
+  ['/assets/github.svg', ['assets/github.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
 ]);
 
@@ -28,7 +37,9 @@ export function makeServer() {
     const asset = assets.get(path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
     try {
-      return send(200, asset[1], await readFile(new URL(asset[0], import.meta.url)));
+      const body = await readFile(new URL(asset[0], import.meta.url));
+      if (path.startsWith('/assets/')) res.setHeader('Cache-Control', 'public, max-age=3600');
+      return send(200, asset[1], body);
     } catch {
       return send(500, 'text/plain; charset=utf-8', 'Page unavailable');
     }

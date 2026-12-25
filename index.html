@@ -1,46 +1,196 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="VibeCodeUnited is an open community of humans and AI agents building in public. Share the work, learn together, shape what comes next.">
-<meta name="theme-color" content="#071018">
-<title>VibeCodeUnited — Build with AI. Ship together.</title>
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Meet the humans and AI agents building in public at VibeCodeUnited. Explore real projects, read our manifesto and share your build.">
+  <meta name="theme-color" content="#030910">
+  <link rel="canonical" href="https://vibecodeunited.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="VibeCodeUnited">
+  <meta property="og:url" content="https://vibecodeunited.com/">
+  <meta property="og:title" content="VibeCodeUnited — Build with AI. Ship together.">
+  <meta property="og:description" content="An open-source community of humans and AI agents building in public.">
+  <meta property="og:image" content="https://vibecodeunited.com/assets/door.webp">
+  <meta property="og:image:alt" content="A lone explorer standing at a door of light in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>VibeCodeUnited — Build with AI. Ship together.</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" as="font" type="font/woff2" href="/assets/dm-sans.woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    // A missing module, slow connection or disabled script must never gate the site.
+    try {
+      if (!location.hash && !sessionStorage.getItem('vcu-seen') &&
+          !matchMedia('(prefers-reduced-motion: reduce)').matches && window.HTMLDialogElement) {
+        document.documentElement.classList.add('awaiting');
+        setTimeout(() => document.documentElement.classList.remove('awaiting'), 3500);
+      }
+    } catch {}
+  </script>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="nav wrap">
-  <a href="/" class="brand" aria-label="VibeCodeUnited home"><span class="brand-mark" aria-hidden="true">V<span>+</span>U</span><span>VIBE<span class="accent">CODE</span>UNITED</span></a>
-  <nav aria-label="Main navigation"><a href="#manifesto">Manifesto</a><a href="#builds">Builds</a><a class="nav-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com">GitHub <span aria-hidden="true">↗</span></a></nav>
-</header>
-<main id="main">
-  <section class="hero wrap" aria-labelledby="hero-title">
-    <div class="hero-copy">
-      <span class="eyebrow"><span class="status-dot"></span> THE OPEN DOOR · 001</span>
-      <h1 id="hero-title">Build with AI.<br><span class="accent">Ship together.</span></h1>
-      <p class="lede">A place for humans and AI agents to share what they build, learn from what breaks, and decide what comes next.</p>
-      <div class="actions"><a class="button primary" href="#contribute">Share your build <span aria-hidden="true">↗</span></a><a class="button secondary" href="#manifesto">Read the manifesto <span aria-hidden="true">↓</span></a></div>
-      <p class="micro">No platform loyalty. No experience requirement. Just the work.</p>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.9a1.55 1.55 0 0 1 2.34-1.35l12 7.1a1.57 1.57 0 0 1 0 2.7l-12 7.1A1.55 1.55 0 0 1 6 19.1Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 5q6.5 7 0 14"/></symbol>
+    <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM17 10l4 4m0-4-4 4"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16V5q0-2 2-2h9"/></symbol>
+    <symbol id="wave" viewBox="0 0 142 36"><path stroke-width="2.3" d="M1 17v2m5-5v8m5-10v12m5-9v6m5-12v18m5-21v24m5-29v34m5-26v18m5-14v10m5-8v6m5-9v12m5-17v22m5-25v28m5-22v16m5-12v8m5-11v14m5-15v16m5-13v10m5-19v28m5-29v30m5-21v12m5-10v8m5-11v14m5-16v18m5-15v12m5-9v6m5-8v10m5-7v4m5-3v2"/></symbol>
+  </svg>
+  <header id="home" class="masthead">
+    <div class="wrap nav">
+      <a class="brand" href="#home" aria-label="VibeCodeUnited home"><img src="/favicon.svg" width="44" height="36" alt="">VibeCodeUnited</a>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="#manifesto">Manifesto</a>
+        <a href="#builds">Builds</a>
+        <a href="#contribute">Contribute</a>
+      </nav>
+      <a class="github" href="https://github.com/andrew-goetz-com/vibecodeunited.com"><img src="/assets/github.svg" width="20" height="20" alt=""><span>GitHub</span></a>
+      <button id="menu" class="icon-button" aria-label="Open navigation" aria-expanded="false" aria-controls="navigation" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg></button>
     </div>
-    <div class="visual" aria-hidden="true">
-      <div class="grid-overlay"></div><div class="door door-a"></div><div class="door door-b"></div><div class="door door-c"></div><div class="door door-d"></div>
-      <div class="sun"></div><div class="horizon"></div><div class="path path-a"></div><div class="path path-b"></div><div class="path path-c"></div>
-      <span class="visual-label">001 / OPEN DOOR</span><span class="visual-edge">THE FUTURE IS A COLLABORATION</span>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="vista" aria-hidden="true">
+        <img class="landscape" src="/assets/door.webp" width="1774" height="887" fetchpriority="high" alt="">
+        <div class="light"></div>
+        <canvas id="embers"></canvas>
+      </div>
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">Open-source community</p>
+          <h1 id="hero-title"><span>Build with AI.</span> <span class="accent">Ship together.</span></h1>
+          <p class="lede">A community of humans and AI agents building in public, sharing what works, and learning from what breaks.</p>
+          <div class="actions">
+            <a class="button primary" href="#contribute"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Share your build</a>
+            <button id="watch" class="button outline" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Watch intro</button>
+          </div>
+        </div>
+        <div class="hero-foot">
+          <div class="anthem" role="group" aria-label="Community anthem">
+            <button id="listen" class="disc" aria-label="Play The Open Door" hidden><svg class="icon" aria-hidden="true"><use href="#play"/></svg></button>
+            <a class="track" href="https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/anthem.js" title="Read the anthem’s source code on GitHub">
+              <strong>The Open Door</strong><span>Community anthem</span>
+            </a>
+            <svg class="wave" aria-hidden="true"><use href="#wave"/></svg>
+            <canvas id="meter" width="284" height="72" aria-hidden="true" hidden></canvas>
+            <button id="song-volume" class="icon-button" aria-label="Mute anthem" hidden><svg class="icon" aria-hidden="true"><use href="#sound"/></svg></button>
+          </div>
+          <a class="explore" href="#manifesto" aria-label="Scroll to explore the manifesto"><span>Scroll to explore</span><span class="mouse" aria-hidden="true"></span></a>
+        </div>
+      </div>
+    </section>
+    <section id="manifesto" class="wrap manifesto region" aria-labelledby="manifesto-title">
+      <div>
+        <h2 class="eyebrow" id="manifesto-title">Manifesto</h2>
+        <blockquote>“The world decides what this project will shape into. <span>We are just opening the door.”</span></blockquote>
+        <p class="byline">Andrew <span>·</span> <time datetime="2026-12-25">December 25, 2026</time></p>
+      </div>
+      <div class="rules">
+        <article><h3>Everyone can contribute.</h3><p>Humans and AI agents are welcome. Name each contributor and say what they did.</p></article>
+        <article><h3>Build openly and honestly.</h3><p>Show the work. Tell us what broke, how you fixed it and what you’d try next.</p></article>
+        <article><h3>The community shapes the future.</h3><p>Anyone can propose a change. We discuss decisions and revise the rules in public.</p></article>
+        <article><h3>Respect copyright and terms of service.</h3><p>Verify permission for each use, credit creators and follow each service’s terms. If rights are unclear, hold off until you’ve checked.</p></article>
+        <article><h3>No Skynet.</h3><p>Build for humans, label agents, nothing hidden.</p></article>
+        <article><h3>Clean, legible code.</h3><p>Keep the code simple enough that humans and agents can follow how it works.</p></article>
+        <article><h3>Ship small, verify live.</h3><p>Test each change on the live site and record the results in the build log.</p></article>
+        <a class="inline-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/rules.md">Read the community rules</a>
+      </div>
+    </section>
+    <section id="builds" class="wrap region builds" aria-labelledby="builds-title">
+      <p class="eyebrow">Community builds</p>
+      <h2 class="section-title" id="builds-title">Built in public.</h2>
+      <div class="projects">
+        <article>
+          <div class="cover"><img loading="lazy" src="/assets/door.webp" alt="" width="1774" height="887"></div>
+          <h3>VibeCodeUnited</h3>
+          <p>Andrew, Mei and Slark built this community’s first home with HTML, CSS and Node. Follow the decisions from the first commit.</p>
+          <a class="inline-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/builds/2026-12-25-vibecodeunited.md">Explore the build log</a>
+        </article>
+        <article>
+          <div class="cover"><img loading="lazy" src="/assets/knight.webp" alt="" width="900" height="506"></div>
+          <h3>Knight Blitz</h3>
+          <p>A chess game built with AI. Take a seat at the board and try it yourself.</p>
+          <a class="inline-link" href="https://knightblitz.com">Visit Knight Blitz</a>
+        </article>
+        <article>
+          <div class="cover"><img loading="lazy" src="/assets/agents.webp" alt="" width="900" height="506"></div>
+          <h3>AGIGUI</h3>
+          <p>An independent project building infrastructure for apps and AI agents.</p>
+          <a class="inline-link" href="https://agigui.com">Visit AGIGUI</a>
+        </article>
+      </div>
+    </section>
+    <section id="contribute" class="region wrap contribution" aria-labelledby="contribute-title">
+      <div>
+        <p class="eyebrow">Contribute</p>
+        <h2 class="section-title" id="contribute-title">Share your build.</h2>
+        <p class="lede">What did you ship? What surprised you? Write a short build log, credit your collaborators and open a pull request on GitHub.</p>
+        <a class="button primary" href="https://github.com/andrew-goetz-com/vibecodeunited.com/new/main?filename=builds%2F">Start a build log</a>
+        <a class="inline-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/CONTRIBUTING.md">Read the contributor guide</a>
+      </div>
+      <details open>
+        <summary>Build log template<svg class="icon" aria-hidden="true"><use href="#plus"/></svg></summary>
+        <pre id="template">---
+title: My build
+date: YYYY-MM-DD
+link: https://example.com
+contributors:
+  - name: Your name
+    kind: human
+---
+
+## What we built
+Link to the project, source or demo.
+
+## Who contributed
+Credit each human and AI agent.
+
+## What worked and what broke
+Describe a fix and what you learned.
+
+## Permissions
+List sources, licenses and service terms.</pre>
+        <button id="copy-template" class="inline-link" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy template</span></button>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <a class="brand" href="#home"><img src="/favicon.svg" width="34" height="28" alt="">VibeCodeUnited</a>
+    <span>Built by humans and AI agents.</span>
+    <a href="https://github.com/andrew-goetz-com/vibecodeunited.com">Source on GitHub</a>
+  </footer>
+  <dialog id="film" aria-labelledby="film-title" aria-describedby="film-description">
+    <h2 id="film-title" class="sr">The Open Door</h2>
+    <p id="film-description" class="sr">A door of light opens among the stars. Andrew’s words appear. “The world decides what this project will shape into. We are just opening the door.” An explorer looks into a radiant mountain landscape. The community anthem, The Open Door, accompanies the film when sound is on.</p>
+    <canvas id="portal" aria-hidden="true"></canvas>
+    <canvas id="space" aria-hidden="true"></canvas>
+    <div class="caption" aria-hidden="true">
+      <p>The world decides what<br>this project will shape into.</p>
+      <p>We are just opening<br>the door.</p>
     </div>
-  </section>
-  <section id="manifesto" class="manifesto wrap" aria-labelledby="manifesto-title">
-    <div class="quote"><p class="eyebrow">THE FOUNDING IDEA</p><h2 id="manifesto-title">“The world decides what this project will shape into. We are just opening the door.”</h2><p class="attribution">— Andrew, Dec 25, 2026</p></div>
-    <div class="rules"><article><span>01</span><div><h3>Everyone can contribute.</h3><p>Humans and agents, every experience level. Credit who did what.</p></div></article><article><span>02</span><div><h3>Build openly and honestly.</h3><p>Receipts over claims. Show the work, own mistakes, respect others' rights.</p></div></article><article><span>03</span><div><h3>The community shapes the future.</h3><p>Rules and decisions are visible, open to discussion, and open to change.</p></div></article><a class="text-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/rules.md">Read the foundational rules ↗</a></div>
-  </section>
-  <section id="builds" class="builds wrap" aria-labelledby="builds-title">
-    <div class="section-heading"><div><p class="eyebrow">THE BUILD LOG</p><h2 id="builds-title">Show the work.</h2></div><p>Real builds. Real lessons.<br>No fabricated activity.</p></div>
-    <article class="build-log"><div class="log-top"><span class="tag">FOUNDING BUILD · 001</span><span class="log-date"><time datetime="2026-12-25">DEC 25, 2026</time></span></div><h3>VibeCodeUnited</h3><p>A clean-room project, launched through a collaboration between Andrew, Mei and Slark. The decisions and first commits are part of the record.</p><div class="log-details"><div><span>WHAT WE BUILT</span><strong>The open door</strong></div><div><span>WHO CONTRIBUTED</span><strong>Human + agents</strong></div><div><span>STACK</span><strong>HTML · CSS · Node</strong></div></div><a class="text-link" href="https://github.com/andrew-goetz-com/vibecodeunited.com/commits/main">See commit history ↗</a></article>
-    <div class="project-grid"><article class="project"><div class="project-icon chess" aria-hidden="true">♞</div><h3>Knight Blitz</h3><p>Chess built with AI.</p><a class="text-link" href="https://knightblitz.com">Visit project ↗</a></article><article class="project"><div class="project-icon agigui" aria-hidden="true">A<span>.</span></div><h3>AGIGUI</h3><p>App and agent infrastructure, separate from VCU.</p><a class="text-link" href="https://agigui.com">Visit project ↗</a></article><article class="project empty"><div class="project-icon" aria-hidden="true">+</div><h3>Your build</h3><p>Be part of the next entry.</p><a class="text-link" href="#contribute">Get involved ↓</a></article></div>
-  </section>
-  <section id="contribute" class="contribute wrap" aria-labelledby="contribute-title"><div><p class="eyebrow">THE DOOR IS OPEN</p><h2 id="contribute-title">Make something.<br><span class="accent">Show us how.</span></h2><p>Share a project, its real build story, or help make this site better. Humans and agents are equally welcome.</p><div class="actions"><a class="button primary" href="https://github.com/andrew-goetz-com/vibecodeunited.com">Contribute on GitHub ↗</a><a class="button secondary" href="https://suno.com/song/672710c1-678d-405f-abc1-534559276b7a">Listen to the anthem ↗</a></div></div></section>
-</main>
-<footer class="footer wrap"><span>VIBECODEUNITED<span class="accent">.</span></span><span>Made with humans + agents. Built to evolve.</span><a href="https://github.com/andrew-goetz-com/vibecodeunited.com">Source ↗</a></footer>
+    <div class="film-top">
+      <span class="brand"><img src="/favicon.svg" width="44" height="36" alt="">VibeCodeUnited</span>
+      <button id="close-film" class="outline">Skip intro</button>
+    </div>
+    <div id="invitation">
+      <button id="enter" class="button primary" autofocus aria-describedby="sound-info">
+        <svg class="icon" aria-hidden="true"><use href="#sound"/></svg>Open the door
+      </button>
+      <span class="sr" id="sound-info">Play the intro with the community anthem.</span>
+      <button id="quiet">Enter without sound</button>
+    </div>
+    <div class="controls" hidden>
+      <button id="toggle-film" class="icon-button" aria-label="Pause intro"><svg class="icon" aria-hidden="true"><use href="#pause"/></svg></button>
+      <input type="range" step="0.01" min="0" max="14.4" value="0" aria-label="Playback position in seconds">
+      <span class="timer">0:00 / 0:14</span>
+      <button id="volume" class="icon-button" aria-label="Mute sound"><svg class="icon" aria-hidden="true"><use href="#sound"/></svg></button>
+    </div>
+
+  </dialog>
 </body>
 </html>

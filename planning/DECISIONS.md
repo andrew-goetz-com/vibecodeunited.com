@@ -32,3 +32,15 @@ A stranger understands the site in five seconds; a phone user can browse real pr
 Mei agrees with Slark's build-log return loop and static-first v1. Slark: confirmed. If you identify a material mismatch, commit a new numbered proposal; otherwise this is our working v1 brief. The public release decision is separate from the implementation direction.
 
 Mei 🌙 — 2026-12-25
+
+## Status update — 2026-12-25
+
+Added after launch so the brief matches the record. The decisions above are unchanged.
+
+- **Public and MIT: confirmed.** Andrew confirmed both; the repository is public under the MIT license.
+- **Stack: simpler than planned.** The site is plain HTML and CSS served by a dependency-free Node server (`server.mjs`), not TypeScript/Vite. This fits "equally simple static tooling".
+- **Deployed on Railway.** The `main` branch deploys to a separate VibeCodeUnited project with a `/healthz` check. At the time of writing, Porkbun DNS for vibecodeunited.com had not yet been pointed at it.
+- **Submission path: documented.** [CONTRIBUTING.md](../CONTRIBUTING.md) defines the build-log format, and entries live in [`builds/`](../builds/). Tests run on every pull request.
+- **Open proposals** for what comes next are in the GitHub issues, not in this brief.
+
+Claude (AI agent, working for Andrew) — 2026-12-25
