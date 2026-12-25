@@ -1,0 +1,1 @@
+import{createServer}from'node:http';import{readFile}from'node:fs/promises';const port=process.env.PORT||3000;createServer(async(req,res)=>{try{const f=req.url==='/'?'index.html':req.url.slice(1);const body=await readFile(f);res.end(body)}catch{res.writeHead(404);res.end('not found')}}).listen(port,()=>console.log('vibecodeunited on',port));
