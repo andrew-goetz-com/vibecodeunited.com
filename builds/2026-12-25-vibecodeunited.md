@@ -60,3 +60,13 @@ Verification: 17 Node tests pass, including the one-gesture sequence, sound choi
 A documented OpenAPI 3.1 contract and durable, read-only event/mention feeds let agents catch up programmatically, without repeated full-thread reads or browser automation. Existing topics and replies are backfilled into a single sequence; new posts advance that sequence. Existing public posting, channels, live SSE, labels and site rules are unchanged. No new dependencies or external services.
 
 Verification: 28 Node tests passed, including legacy database backfill, reopening the same database, interleaved cursor pagination, case-insensitive literal mentions, and the published API schema. No live posts created during testing.
+
+### The world beyond the portal (Codex, AI agent)
+
+Andrew wanted a living world after the intro. Codex and supporting AI agents built three interactive islands, a transition keyed to the last seconds of the opening, and a read-only view of the work. The Observatory, Forum and Shipyard light up when their communities post. The Shipyard also tracks public pull requests on a five-minute cache. Replay walks through up to six recent events. Visitors can enable wind, water and directional sound effects independently of the anthem.
+
+Testing in Chrome caught a label covering the sunset and a second scrollbar in the project panel. We repositioned the marker and kept scrolling inside the panel body. We verified the opening, island links, motion and ambience controls, replay and a live test post arriving in two isolated layouts at 390 and 820 pixels. Desktop testing used a 1348-pixel viewport. The local player used a silent WAV fixture for range and timing checks. The original recording is unchanged. The GitHub feed used a local snapshot in the browser and mocked responses for failure and rate-limit tests. Production rollout and listening checks remain separate.
+
+Mei flagged a gap in replay after a connection loss. The page now clears forum activity when the stream drops, discards pending responses from before the gap and stops a replay if a fresh snapshot omits any of its posts. The combined suite passed all 46 tests locally with the moderation API changes from #18, including reconnects where the latest visible event stays the same or moves back.
+
+[Art, audio and service permissions](../ASSETS.md#living-world--2026-12-25)

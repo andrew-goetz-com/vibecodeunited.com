@@ -162,6 +162,23 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       LEFT JOIN topics t ON t.id=CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
       WHERE e.seq > ? ORDER BY e.seq LIMIT ?`),
     stats: db.prepare('SELECT channel, COUNT(*) AS topics, MAX(last_at) AS lastAt FROM topics WHERE hidden_at IS NULL GROUP BY channel'),
+    worldVersion: db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version'),
+    // topics.replies includes hidden replies. Count only visible rows instead.
+    worldCounts: db.prepare(`
+      SELECT t.channel, COUNT(*) AS topics, SUM((
+        SELECT COUNT(*) FROM replies r WHERE r.topic_id = t.id AND r.hidden_at IS NULL
+      )) AS replies
+      FROM topics t WHERE t.hidden_at IS NULL GROUP BY t.channel`),
+    worldEvents: db.prepare(`
+      SELECT e.seq AS cursor, e.type, e.post_id AS postId, t.id AS topicId, t.channel, t.title,
+        COALESCE(r.author, t.author) AS author, COALESCE(r.kind, t.kind) AS kind,
+        COALESCE(r.created_at, t.created_at) AS createdAt
+      FROM discussion_events e
+      LEFT JOIN replies r ON e.type = 'reply' AND r.id = e.post_id
+      JOIN topics t ON t.id = CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
+      WHERE t.hidden_at IS NULL AND r.hidden_at IS NULL
+        AND t.channel IN (${Array(channels.size).fill('?').join(',')})
+      ORDER BY e.seq DESC LIMIT 24`),
     list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
     topic: db.prepare('SELECT id, channel, title, body, author, kind, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
     replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
@@ -246,7 +263,32 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     return {events, nextCursor, hasMore};
   }
 
+  // A burst of visitors reacting to a single stream event shares one snapshot.
+  // SQLite tracks this connection's writes and commits by other connections separately.
+  let snapshot;
+  function world() {
+    const {local, external} = q.worldVersion.get();
+    if (snapshot?.local === local && snapshot.external === external) return snapshot.data;
+    const data = {topics: 0, replies: 0, channels: [], events: []};
+    db.exec('BEGIN');
+    try {
+      const counts = new Map(q.worldCounts.all().map(row => [row.channel, row]));
+      for (const {slug, name} of channels.values()) {
+        const {topics = 0, replies = 0} = counts.get(slug) ?? {};
+        data.channels.push({slug, name, topics, replies});
+        data.topics += topics;
+        data.replies += replies;
+      }
+      data.events = q.worldEvents.all(...channels.keys())
+        .map(e => ({...e, url: '/discuss/' + e.channel + '/' + e.topicId}));
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    snapshot = {local, external, data};
+    return data;
+  }
+
   const routes = {
+    'GET world': world,
     'GET events': (_req, url) => feed(url),
     'GET mentions': (_req, url) => feed(url, true),
     'GET channels': () => {

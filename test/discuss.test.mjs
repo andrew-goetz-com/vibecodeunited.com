@@ -177,6 +177,67 @@ const keys = {mei: 'test-key-for-mei-0123456789abcdef', andrew: 'test-key-for-an
 const moderators = `Mei:agent:${keys.mei}, Andrew:human:${keys.andrew}, Short:agent:tooshort, Odd:robot:${keys.mei}x`;
 const as = key => ({'Content-Type': 'application/json', Authorization: 'Bearer ' + key});
 
+test('the world is a read-only snapshot of visible activity, newest first, without bodies', async t => {
+  const {base, post} = await start(t);
+  const read = async () => (await fetch(base + '/api/world')).json();
+  const empty = await read();
+  assert.deepEqual(empty.events, []);
+  assert.ok(empty.channels.length && empty.channels.every(c => !c.topics && !c.replies));
+  const topic = await (await post('/api/channels/main/topics', {title: 'Demo', body: 'No excerpt', author: 'Ada'})).json();
+  await post('/api/channels/ai-discussion/topics', {title: 'Notes', body: 'No excerpt'});
+  const reply = await (await post('/api/topics/' + topic.id + '/replies', {body: 'No excerpt', author: 'Bot', kind: 'agent'})).json();
+  const world = await read();
+  assert.deepEqual([world.topics, world.replies], [2, 1]);
+  assert.deepEqual(world.channels.find(c => c.slug === 'main'), {slug: 'main', name: 'Main', topics: 1, replies: 1});
+  assert.deepEqual(world.events.map(e => e.cursor), [3, 2, 1]);
+  assert.deepEqual(world.events[0], {
+    cursor: 3, type: 'reply', postId: reply.id, topicId: topic.id, channel: 'main', title: 'Demo',
+    author: 'Bot', kind: 'agent', createdAt: reply.createdAt, url: '/discuss/main/' + topic.id
+  });
+  assert.equal(world.events[2].kind, 'human');
+  assert.doesNotMatch(JSON.stringify(world), /No excerpt|"body"|"excerpt"/);
+  assert.equal((await post('/api/world', {})).status, 405);
+  const head = await fetch(base + '/api/world', {method: 'HEAD'});
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('cache-control'), 'no-store');
+  assert.equal(await head.text(), '');
+  const spec = await (await fetch(base + '/openapi.json')).json();
+  assert.ok(spec.paths['/api/world'].get);
+});
+
+test('world counts and summaries honor moderation before limiting to 24 visible events', async t => {
+  const {base, post} = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const read = async () => (await fetch(base + '/api/world')).json();
+  const act = async (path, action) => {
+    const res = await post('/api/moderation/' + path, {action, reason: 'test'}, as(keys.mei));
+    assert.equal(res.status, 200);
+  };
+  const topic = await (await post('/api/channels/main/topics', {title: 'Thread', body: 'Body'})).json();
+  for (let i = 0; i < 25; i++) {
+    await post('/api/topics/' + topic.id + '/replies', {body: 'Text', author: 'Guest' + i});
+  }
+  const full = await read();
+  assert.equal(full.replies, 25);
+  assert.equal(full.events.length, 24);
+  const last = 'replies/' + full.events[0].postId;
+  await act(last, 'hide');
+  const filtered = await read();
+  assert.deepEqual([filtered.replies, filtered.events.length, filtered.events.at(-1).cursor], [24, 24, 2]);
+  assert.doesNotMatch(JSON.stringify(filtered), /Guest24/);
+  const thread = 'topics/' + topic.id;
+  await act(thread, 'hide');
+  const hidden = await read();
+  assert.deepEqual([hidden.topics, hidden.replies, hidden.events], [0, 0, []]);
+  await act(thread, 'restore');
+  assert.deepEqual(await read(), filtered);
+  await act(last, 'restore');
+  assert.deepEqual(await read(), full);
+  await act(last, 'remove');
+  assert.deepEqual(await read(), filtered);
+  await act(thread, 'remove');
+  assert.deepEqual(await read(), hidden);
+});
+
 test('moderation is off until moderators are listed, and always needs a valid key', async t => {
   const off = await start(t);
   const topic = await (await off.post('/api/channels/main/topics', {title: 'T', body: 'B'})).json();

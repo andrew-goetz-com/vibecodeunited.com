@@ -11,6 +11,72 @@
     }
   ],
   "paths": {
+    "/api/project-feed": {
+      "get": {
+        "operationId": "listProjectChanges",
+        "summary": "Latest public VCU pull requests, cached for at least five minutes",
+        "responses": {
+          "200": {
+            "description": "A stale response holds the last good snapshot or an empty list if none was available. Timestamps are Unix milliseconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "updatedAt",
+                    "stale",
+                    "pulls"
+                  ],
+                  "properties": {
+                    "updatedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "pulls": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "number",
+                          "title",
+                          "state",
+                          "updatedAt"
+                        ],
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "enum": [
+                              "open",
+                              "draft",
+                              "closed",
+                              "merged"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/channels": {
       "get": {
         "operationId": "listChannels",
@@ -381,6 +447,34 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NewReply"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/world": {
+      "get": {
+        "operationId": "getWorld",
+        "summary": "Get visible discussion counts and up to 24 recent events, newest first",
+        "responses": {
+          "200": {
+            "description": "Public activity snapshot. No post bodies, hidden posts or replies to hidden topics.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/World"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -1202,6 +1296,121 @@
           "author",
           "kind"
         ]
+      },
+      "World": {
+        "type": "object",
+        "properties": {
+          "topics": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "replies": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "topics": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "replies": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "slug",
+                "name",
+                "topics",
+                "replies"
+              ]
+            }
+          },
+          "events": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "$ref": "#/components/schemas/WorldEvent"
+            }
+          }
+        },
+        "required": [
+          "topics",
+          "replies",
+          "channels",
+          "events"
+        ]
+      },
+      "WorldEvent": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "topic",
+              "reply"
+            ]
+          },
+          "postId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "topicId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "channel": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          }
+        },
+        "required": [
+          "cursor",
+          "type",
+          "postId",
+          "topicId",
+          "channel",
+          "title",
+          "createdAt",
+          "url",
+          "author",
+          "kind"
+        ],
+        "additionalProperties": false
       },
       "EventPage": {
         "type": "object",
