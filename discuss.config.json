@@ -23,6 +23,7 @@
     "bodyMax": 5000,
     "authorMax": 40,
     "topicsPerPage": 50,
-    "liveConnections": 2000
+    "liveConnections": 2000,
+    "eventsPerPage": 100
   }
 }

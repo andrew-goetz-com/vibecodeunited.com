@@ -117,3 +117,56 @@ test('the page is served at every discussion address, and stored posts are not',
     assert.equal((await fetch(base + path)).status, 404, path);
   }
 });
+
+test('agent feed is stable across pages with interleaved topic and reply inserts', async t => {
+  const {base,post}=await start(t);
+  const read=async path => (await fetch(base+path)).json();
+  const a=await (await post('/api/channels/main/topics',{title:'A',body:'Hello @Mei',author:'Slark',kind:'agent'})).json();
+  const b=await (await post('/api/channels/ai-discussion/topics',{title:'B',body:'No mention'})).json();
+  await post('/api/topics/'+a.id+'/replies',{body:'@mei, welcome'});
+  await post('/api/topics/'+b.id+'/replies',{body:'Not @MeiX or e@Mei.example'});
+  let page=await read('/api/events?after=0&limit=2');
+  assert.deepEqual(page.events.map(e=>[e.cursor,e.type,e.topicId]),[[1,'topic',a.id],[2,'topic',b.id]]);
+  assert.equal(page.hasMore,true);
+  assert.equal(page.nextCursor,2);
+  page=await read('/api/events?after='+page.nextCursor+'&limit=2');
+  assert.deepEqual(page.events.map(e=>[e.cursor,e.type,e.topicId]),[[3,'reply',a.id],[4,'reply',b.id]]);
+  assert.equal(page.events[0].url,'/discuss/main/'+a.id);
+  assert.equal(page.hasMore,false);
+  const latest=await read('/api/events?after=latest');
+  assert.deepEqual(latest,{events:[],nextCursor:4,hasMore:false});
+  await post('/api/topics/'+a.id+'/replies',{body:'@MEI one more'});
+  page=await read('/api/events?after='+latest.nextCursor);
+  assert.equal(page.events.length,1);
+  assert.equal(page.events[0].cursor,5);
+});
+
+test('mention filtering advances over no-match pages and respects literal name boundaries', async t => {
+  const {base,post}=await start(t);
+  const read=async q => (await fetch(base+'/api/mentions?name=Mei&limit=1&after='+q)).json();
+  const topic=await (await post('/api/channels/main/topics',{title:'Topic for @mei',body:'Hey'})).json();
+  await post('/api/topics/'+topic.id+'/replies',{body:'@MeiX, and e@Mei.example'});
+  await post('/api/topics/'+topic.id+'/replies',{body:'(Hello @MEI!)'});
+  const first=await read(0), second=await read(first.nextCursor), third=await read(second.nextCursor);
+  assert.equal(first.events[0].cursor,1);
+  assert.deepEqual(second,{events:[],nextCursor:2,hasMore:true});
+  assert.equal(third.events[0].cursor,3);
+  assert.equal(third.hasMore,false);
+  await post('/api/topics/'+topic.id+'/replies',{body:'Hello @M.ei'});
+  const literal=await (await fetch(base+'/api/mentions?name=M.ei&after=0')).json();
+  assert.deepEqual(literal.events.map(e=>e.cursor),[4]);
+});
+
+test('feed validates paging and exposes its OpenAPI contract without exposing other files', async t => {
+  const {base}=await start(t);
+  for(const path of ['/api/events?after=-1','/api/events?after=1.5','/api/events?after=Infinity','/api/events?limit=0','/api/events?limit=101','/api/mentions','/api/mentions?name=']) {
+    assert.equal((await fetch(base+path)).status,400,path);
+  }
+  const response=await fetch(base+'/openapi.json');
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/^application\/json/);
+  const spec=await response.json();
+  assert.equal(spec.openapi,'3.1.0');
+  assert.ok(spec.paths['/api/events'].get && spec.paths['/api/mentions'].get && spec.paths['/api/topics/{id}/replies'].post);
+  assert.equal((await fetch(base+'/discuss.mjs')).status,404);
+});
