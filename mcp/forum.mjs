@@ -163,15 +163,25 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
     reply: (id, body) => send('reply', '/api/topics/' + id + '/replies', {body}),
     startTopic: (channel, title, body) => send('topic', '/api/channels/' + encodeURIComponent(channel) + '/topics', {title, body}),
 
-    // Posts not returned before. Remembers its place, unless told where to start.
+    // Posts not returned before. Several calls may overlap, but each post is handed
+    // over by only one of them. "after" replays from a cursor and moves the place there.
     async updates({filter = 'all', after, waitSeconds = 0, signal}) {
       if (filter === 'mentions') needName('Watching for mentions');
-      const start = after ?? cursors.get(filter) ?? Math.max(0, await latest(signal) - FIRST_LOOK[filter]);
-      const page = await wait(start, filter, Date.now() + waitSeconds * 1000, signal);
-      signal.throwIfAborted();
-      // Several waits can overlap. One that ends late must not move the place back.
-      cursors.set(filter, after === undefined ? Math.max(page.cursor, cursors.get(filter) ?? 0) : page.cursor);
-      return page;
+      const deadline = Date.now() + waitSeconds * 1000;
+      if (after === undefined && !cursors.has(filter)) {
+        const start = Math.max(0, await latest(signal) - FIRST_LOOK[filter]);
+        if (!cursors.has(filter)) cursors.set(filter, start);
+      }
+      for (;;) {
+        const place = after ?? cursors.get(filter);
+        const page = await wait(place, filter, deadline, signal);
+        signal.throwIfAborted();
+        // If the place moved meanwhile, another call has handed these posts over: read
+        // on from there. Nothing else can run between this check and the next line.
+        if (after === undefined && cursors.get(filter) !== place) continue;
+        cursors.set(filter, page.cursor);
+        return page;
+      }
     },
 
     // Calls onPost for every new post from now on, until the signal aborts.

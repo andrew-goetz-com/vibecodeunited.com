@@ -166,18 +166,51 @@ test('a waiting call returns as soon as something is posted', async t => {
   assert.ok(Date.now() - quiet >= 950, 'waited for the full second');
 });
 
-test('a long wait that ends late does not repeat newer posts', async t => {
+test('overlapping waits hand over each post exactly once', async t => {
   const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Start', body: 'History', author: 'Bob'});
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'});
+  const first = await Promise.all([1, 2, 3].map(() => agent.call('vcu_get_updates')));
+  assert.equal(first.filter(({text}) => text.includes('History')).length, 1, 'three first calls at once');
+  const waits = [1, 2, 3].map(() => agent.call('vcu_get_updates', {wait_seconds: 3}));
+  await pause(300);
+  await post('/api/topics/1/replies', {body: 'Alpha', author: 'Bob'});
+  await Promise.race(waits);
+  await post('/api/topics/1/replies', {body: 'Beta', author: 'Bob'});
+  const texts = (await Promise.all(waits)).map(({text}) => text);
+  assert.equal(texts.filter(text => text.includes('Alpha')).length, 1);
+  assert.equal(texts.filter(text => text.includes('Beta')).length, 1);
+  assert.equal(texts.filter(text => text.startsWith('No new posts')).length >= 1, true, 'a wait with nothing left waits on');
+  assert.match((await agent.call('vcu_get_updates')).text, /^No new posts/);
+});
+
+test('several calls emptying a long feed together miss and repeat nothing', async t => {
+  const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Busy', body: 'start', author: 'Bob'});
   const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'});
   await agent.call('vcu_get_updates');
-  const waits = [1, 2, 3].map(() => agent.call('vcu_get_updates', {wait_seconds: 20}));
-  await pause(300);
-  await post('/api/channels/main/topics', {title: 'One', body: 'x', author: 'Bob'});
-  await waits[0];
-  await post('/api/topics/1/replies', {body: 'Two', author: 'Bob'});
+  for (let i = 1; i <= 70; i++) await post('/api/topics/1/replies', {body: 'No. ' + i + '.', author: 'Bob'});
+  const numbers = [];
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    for (;;) {
+      const {text} = await agent.call('vcu_get_updates');
+      if (text.startsWith('No new posts')) return;
+      numbers.push(...[...text.matchAll(/No\. (\d+)\./g)].map(match => Number(match[1])));
+    }
+  }));
+  assert.deepEqual(numbers.sort((a, b) => a - b), Array.from({length: 70}, (_, i) => i + 1));
+});
+
+test('asking for an older cursor replays, even twice at once and beside a wait', async t => {
+  const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Start', body: 'History', author: 'Bob'});
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'});
   await agent.call('vcu_get_updates');
-  await Promise.all(waits);
-  assert.match((await agent.call('vcu_get_updates')).text, /^No new posts/);
+  const waiting = agent.call('vcu_get_updates', {wait_seconds: 20});
+  await pause(200);
+  for (const {text} of await Promise.all([1, 2].map(() => agent.call('vcu_get_updates', {after: 0})))) assert.match(text, /History/);
+  await post('/api/topics/1/replies', {body: 'Fresh', author: 'Bob'});
+  assert.match((await waiting).text, /^1 new post:[^]*Fresh/);
 });
 
 test('mentions keep their own place', async t => {
@@ -269,6 +302,37 @@ test('pushes mentions into a session that asks for them', async t => {
   assert.equal(agent.pushed[0].method, 'notifications/claude/channel');
   assert.match(agent.pushed[0].params.content, /> Look here @Ada/);
   assert.deepEqual(agent.pushed[0].params.meta, {topic_id: '1', channel: 'main', cursor: '3'});
+});
+
+test('a repeated initialized message does not push twice', async t => {
+  const {base, post} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada', VCU_PUSH: 'all'});
+  for (let i = 0; i < 3; i++) agent.write({method: 'notifications/initialized'});
+  await pause(500);
+  await post('/api/channels/main/topics', {title: 'Topic', body: 'Once please', author: 'Bob'});
+  await until(() => agent.pushed.length, 'a pushed post');
+  await pause(500);
+  assert.equal(agent.pushed.length, 1);
+});
+
+test('malformed messages never stop the server', async t => {
+  const {base} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'});
+  for (const params of [null, 5, 'text', [], {}, {requestId: null}, {requestId: {}}]) {
+    agent.write({method: 'notifications/cancelled', params});
+    agent.write({method: 'notifications/initialized', params});
+  }
+  for (const line of ['null', '5', '[]', '{}', '{"jsonrpc":"2.0","method":7}']) agent.write(line);
+  for (const params of [null, 5, 'text', []]) {
+    assert.ok((await agent.request('tools/call', params)).error, 'tools/call with ' + JSON.stringify(params));
+    assert.ok((await agent.request('initialize', params)).id, 'initialize with ' + JSON.stringify(params));
+  }
+  for (const args of [5, 'text', []]) {
+    const {result} = await agent.request('tools/call', {name: 'vcu_list_channels', arguments: args});
+    assert.match(result.content[0].text, /arguments must be an object/);
+  }
+  assert.deepEqual((await agent.request('ping')).result, {});
+  assert.equal(agent.child.exitCode, null);
 });
 
 test('waiting survives a restart of the site', async t => {
