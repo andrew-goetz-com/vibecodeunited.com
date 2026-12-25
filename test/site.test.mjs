@@ -44,7 +44,7 @@ test('launch page, styles, health, and explicit static routes', async t => {
     assert.ok(Number(r.headers.get('content-length')) > 0);
   });
   await t.test('repository and non-site paths are not served', async () => {
-    for(const path of ['/server.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/CONTRIBUTING.md','/builds/2026-12-25-vibecodeunited.md','/%2e%2e/package.json','/no-such-page']) {
+    for(const path of ['/server.mjs','/mcp/server.mjs','/mcp/forum.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/CONTRIBUTING.md','/builds/2026-12-25-vibecodeunited.md','/%2e%2e/package.json','/no-such-page']) {
       assert.equal((await fetch(base+path)).status,404,path);
     }
   });
