@@ -320,7 +320,11 @@ async function refresh() {
     const fresh = next.events.filter(row => since !== null && row.cursor > since);
     lastCursor = Math.max(lastCursor ?? 0,next.events[0]?.cursor ?? 0);
     world = next;
-    if (fresh.length) stopReplay();
+    // A hide or removal can leave the latest cursor unchanged or move it back.
+    // Validate the entire replay, including entries still waiting for their turn.
+    const missing = sequence.some(item => !item.number &&
+      !next.events.some(event => event.cursor === item.cursor));
+    if (fresh.length || missing) stopReplay();
     for (const key of new Set(fresh.map(e => channelZone(e.channel)))) lightUp(key);
   } catch { world = null; stopReplay(); }
   finally {
@@ -351,6 +355,13 @@ async function checkCode() {
     render();
   }
 }
+function invalidateForum() {
+  // Reject pending responses requested before a gap or moderation notice.
+  generation++;
+  world = null;
+  if (sequence.length) stopReplay();
+  else render();
+}
 function connect() {
   if (document.hidden) return;
   checkCode();
@@ -361,14 +372,12 @@ function connect() {
     source.onerror = () => {
       online = false;
       if (source?.readyState === EventSource.CLOSED) source = null;
-      drawStatus();
+      invalidateForum();
+      schedule();
     };
     for (const name of ['topic','reply']) source.addEventListener(name,schedule);
     source.addEventListener('moderation',() => {
-      generation++;
-      world = null;
-      stopReplay();
-      render();
+      invalidateForum();
       schedule();
     });
   }
@@ -378,10 +387,7 @@ function disconnect() {
   source?.close();
   source = null;
   online = false;
-  generation++;
-  world = null;
-  stopReplay();
-  render();
+  invalidateForum();
 }
 document.addEventListener('visibilitychange',() => {
   animate();
