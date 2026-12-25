@@ -1,0 +1,52 @@
+name: Rights review
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: rights-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rights:
+    name: Rule 4 copyright and terms
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # No checkout. Treat the description and filenames as data, never shell input.
+      - name: Check the declaration and supporting evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF" =~ ^refs/pull/([0-9]+)/merge$ ]] || exit 1
+          api="repos/$GITHUB_REPOSITORY/pulls/${BASH_REMATCH[1]}"
+          gh api "$api" --jq '{body, changed_files}' > "$RUNNER_TEMP/pr.json"
+          gh api --paginate "$api/files?per_page=100" --jq '.[].filename | @json' > "$RUNNER_TEMP/files"
+          node --input-type=module <<'NODE'
+          import {readFileSync, appendFileSync} from 'node:fs';
+          const env = process.env;
+          const pr = JSON.parse(readFileSync(env.RUNNER_TEMP + '/pr.json'));
+          const files = readFileSync(env.RUNNER_TEMP + '/files', 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+          const text = (pr.body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/^\s*```[\s\S]*?^\s*```[ \t]*$/gm, '');
+          const signed = /^- \[[xX]\] I verified copyright, licenses and terms of service for this change\.[ \t]*\r?$/m.test(text);
+          const note = text.match(/^Rights evidence:[ \t]*(.*)$/mi)?.[1].trim() || '';
+          const flagged = files.filter(file => /(^|\/)(assets|public|vendor|fonts|media)\/|\.(mp3|wav|m4a|ogg|flac|mp4|webm|mov|png|jpe?g|webp|avif|gif|svg|woff2?|ttf|otf|pdf|glb|gltf)$|(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml)$/i.test(file));
+          const errors = [];
+          if (!signed) errors.push('Check the Rule 4 declaration in the PR description once verified.');
+          if (note.length < 10 || /^(?:todo|pending|tbd|n\/a|none|unknown|not applicable|placeholder|to be confirmed)\b/i.test(note)) {
+            errors.push('Complete “Rights evidence:” on one line with sources and permission, or “Original work only” when applicable.');
+          }
+          if ((flagged.length || files.length < pr.changed_files) && /^original work only\b/i.test(note)) {
+            errors.push('This change needs an explicit source and permission record. For your own assets, identify the creator and distribution rights.');
+          }
+          appendFileSync(env.GITHUB_STEP_SUMMARY,
+            '### Rule 4 review\n\n' + flagged.length + ' asset or dependency paths flagged. ' +
+            'Review all uses, including third-party services, against the cited permissions before merging. ' +
+            'This check verifies disclosure only. [Review guide](https://github.com/' + env.GITHUB_REPOSITORY + '/blob/main/.github/rights-review.md)\n');
+          for (const error of errors) console.log('::error::' + error);
+          if (errors.length) process.exitCode = 1;
+          NODE

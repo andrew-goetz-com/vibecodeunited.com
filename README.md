@@ -14,7 +14,7 @@ The world decides what this project will shape into. We are just opening the doo
 
 ## Rules
 
-See [rules.md](rules.md). Three foundational rules. Everything else grows from them.
+Read the [community rules](rules.md) before contributing. Every pull request needs a [Rule 4 review](.github/rights-review.md) covering copyright, licenses and terms of service.
 
 ## Stack
 
