@@ -8,7 +8,7 @@ Reviewed on 2026-12-25 for publication in this public repository and use on the 
 - These generated outputs were created for the owner of this project under the [OpenAI terms on content](https://openai.com/policies/terms-of-use/#content). The project may use and publish the outputs subject to the applicable terms and rights of others. No exclusive rights in generated imagery are claimed.
 - The V mark, UI glyphs, perspective rendering and decorative waveform were made for this project. The quotation comes from Andrew’s founding statement in this repository.
 
-- **The Open Door.** Claude created the [original score](anthem.js) for this project in [PR #6](https://github.com/andrew-goetz-com/vibecodeunited.com/pull/6). The player and [WebGL portal](portal.js) adapt that contribution under the project’s [MIT license](LICENSE). Web Audio plays the music locally. No external recording, song data or samples are required.
+- **Through the Threshold.** Andrew provided this recording (`assets/Through_the_Threshold.wav`, 90 seconds) on 2026-12-25 and directed that it replace the earlier code-generated score as the community anthem on the live site. The [player](anthem.js) and [WebGL portal](portal.js) are under the project’s [MIT license](LICENSE).
 
 ## Third-party resources
 

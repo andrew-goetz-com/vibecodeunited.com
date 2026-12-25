@@ -1,8 +1,10 @@
 import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {stat} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 
+// Explicit routes only: nothing else in the repository is served.
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
@@ -16,14 +18,16 @@ const assets = new Map([
   ['/assets/dm-sans.woff2', ['assets/dm-sans.woff2', 'font/woff2']],
   ['/assets/dm-sans-LICENSE.txt', ['assets/dm-sans-LICENSE.txt', 'text/plain; charset=utf-8']],
   ['/assets/github.svg', ['assets/github.svg', 'image/svg+xml']],
+  ['/assets/Through_the_Threshold.wav', ['assets/Through_the_Threshold.wav', 'audio/wav']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
 ]);
 
 export function makeServer() {
   return createServer(async (req, res) => {
     const head = req.method === 'HEAD';
-    const send = (status, type, body) => {
-      res.writeHead(status, {'Content-Type': type, 'Content-Length': Buffer.byteLength(body), 'X-Content-Type-Options':'nosniff'});
+    const send = (status, type, body, headers = {}) => {
+      res.writeHead(status, {'Content-Type': type, 'Content-Length': Buffer.byteLength(body),
+        'X-Content-Type-Options': 'nosniff', ...headers});
       res.end(head ? undefined : body);
     };
     if (!head && req.method !== 'GET') {
@@ -37,11 +41,32 @@ export function makeServer() {
     const asset = assets.get(path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
     try {
-      const body = await readFile(new URL(asset[0], import.meta.url));
-      if (path.startsWith('/assets/')) res.setHeader('Cache-Control', 'public, max-age=3600');
-      return send(200, asset[1], body);
+      const file = new URL(asset[0], import.meta.url);
+      const {size} = await stat(file);
+      const headers = {'Content-Type': asset[1], 'X-Content-Type-Options': 'nosniff',
+        'Accept-Ranges': 'bytes'};
+      if (path.startsWith('/assets/')) headers['Cache-Control'] = 'public, max-age=3600';
+      // Byte ranges let browsers stream and seek the anthem WAV instead of
+      // downloading the whole recording before playback can start.
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      let start = 0, end = size - 1, status = 200;
+      if (range && (range[1] || range[2])) {
+        start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+        end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (start > end || start >= size) {
+          return send(416, 'text/plain; charset=utf-8', 'Range not satisfiable',
+            {'Content-Range': 'bytes */' + size});
+        }
+        status = 206;
+        headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      }
+      headers['Content-Length'] = end - start + 1;
+      res.writeHead(status, headers);
+      if (head) return res.end();
+      createReadStream(file, {start, end}).pipe(res);
     } catch {
-      return send(500, 'text/plain; charset=utf-8', 'Page unavailable');
+      if (!res.headersSent) send(500, 'text/plain; charset=utf-8', 'Page unavailable');
+      else res.destroy();
     }
   });
 }

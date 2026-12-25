@@ -10,7 +10,7 @@ test('cinematic landing and media', async t => {
   const base = 'http://127.0.0.1:' + server.address().port;
   const html = await (await fetch(base)).text();
 
-  await t.test('the original score plays locally after an explicit choice', async () => {
+  await t.test('the anthem recording plays locally after an explicit choice', async () => {
     assert.doesNotMatch(html, /suno\.com|<(audio|iframe|embed)\b|\bautoplay\b|src="https?:/i);
     assert.match(html, /<dialog id="film"/);
     assert.match(html, /id="enter"/);
@@ -27,7 +27,8 @@ test('cinematic landing and media', async t => {
 
   await t.test('local art, font, license and script are available', async () => {
     const types = { 'door.webp':'image/webp', 'knight.webp':'image/webp', 'agents.webp':'image/webp',
-      'dm-sans.woff2':'font/woff2', 'dm-sans-LICENSE.txt':'text/plain', 'github.svg':'image/svg+xml' };
+      'dm-sans.woff2':'font/woff2', 'dm-sans-LICENSE.txt':'text/plain', 'github.svg':'image/svg+xml',
+      'Through_the_Threshold.wav':'audio/wav' };
     for (const [file, type] of Object.entries(types)) {
       const res = await fetch(base + '/assets/' + file, {method:'HEAD'});
       assert.equal(res.status, 200, file);
@@ -39,12 +40,24 @@ test('cinematic landing and media', async t => {
     }
   });
 
-  await t.test('the film and score share a clock and the seventh bar reveal', async () => {
+  await t.test('the anthem WAV streams by byte range', async () => {
+    const res = await fetch(base + '/assets/Through_the_Threshold.wav',
+      {headers: {Range: 'bytes=0-99'}});
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('content-type'), 'audio/wav');
+    assert.match(res.headers.get('content-range'), /^bytes 0-99\/\d+$/);
+    assert.equal((await res.arrayBuffer()).byteLength, 100);
+    const bad = await fetch(base + '/assets/Through_the_Threshold.wav',
+      {headers: {Range: 'bytes=999999999-'}});
+    assert.equal(bad.status, 416);
+  });
+
+  await t.test('the film and anthem share a clock and the intro reveal', async () => {
     const script = await (await fetch(base+'/app.js')).text();
-    const {BAR} = await import('../anthem.js');
+    const {INTRO_SECONDS} = await import('../anthem.js');
     const max = Number(html.match(/type="range"[^>]+max="([\d.]+)"/)[1]);
-    assert.ok(Math.abs(max - BAR * 6) < 1e-9);
-    assert.match(script, /const drop = BAR \* 6;/);
+    assert.ok(Math.abs(max - INTRO_SECONDS) < 1e-9);
+    assert.match(script, /const drop = INTRO_SECONDS;/);
     assert.match(script, /time = anthem\.currentTime/);
   });
 });

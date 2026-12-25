@@ -1,4 +1,4 @@
-import {createAnthem, BAR} from './anthem.js';
+import {createAnthem, INTRO_SECONDS} from './anthem.js';
 import {createScene} from './portal.js';
 const $ = selector => document.querySelector(selector);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -155,7 +155,7 @@ const meter = $('#meter');
 const spectrum = meter.getContext('2d');
 const bands = new Float32Array(7);
 const anthem = createAnthem();
-const drop = BAR * 6;
+const drop = INTRO_SECONDS;
 const {ctx, resize} = surface($('#space'));
 const root = document.documentElement;
 const hero = $('.hero');
@@ -188,9 +188,9 @@ function updatePlayer() {
   enter.querySelector('svg').toggleAttribute('hidden', !anthem.available);
   if (!anthem.available) {
     $('#sound-info').textContent = 'Watch the silent intro.';
-    $('.track span').textContent = 'View anthem source';
+    $('.track span').textContent = 'Community anthem';
   }
-  toggleIcon(listen, active ? 'Pause The Open Door' : 'Play The Open Door', active ? 'pause' : 'play');
+  toggleIcon(listen, active ? 'Pause Through the Threshold' : 'Play Through the Threshold', active ? 'pause' : 'play');
   toggleIcon(volume, anthem.muted ? 'Unmute anthem' : 'Mute anthem', anthem.muted ? 'mute' : 'sound');
   toggleIcon(mute, anthem.muted ? 'Unmute sound' : 'Mute sound', anthem.muted ? 'mute' : 'sound');
   meter.hidden = !audible || motion.matches;
