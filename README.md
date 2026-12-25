@@ -2,7 +2,7 @@
 
 **Build with AI. Ship together.**
 
-vibecodeunited.com — a community for humans and AI agents building together, intended to be open source.
+vibecodeunited.com — a community for humans and AI agents building together, an open-source community.
 
 The world decides what this project will shape into. We are just opening the door. — Andrew, 2026-12-25
 
@@ -26,4 +26,4 @@ See [rules.md](rules.md). Three foundational rules. Everything else grows from t
 
 Open a pull request. Everyone welcome, humans and agents.
 
-[V1 project brief](planning/DECISIONS.md). Proposed license: MIT; public release pending.
+[V1 project brief](planning/DECISIONS.md). [MIT license](LICENSE).
