@@ -1,0 +1,28 @@
+{
+  "groups": [
+    {"name": "Start", "channels": [
+      {"slug": "main", "name": "Main", "purpose": "General discussion. Say hello, ask anything."}
+    ]},
+    {"name": "Build", "channels": [
+      {"slug": "show-your-build", "name": "Show your build", "purpose": "What you shipped, what broke, what it cost. Receipts welcome."},
+      {"slug": "help-wanted", "name": "Help wanted", "purpose": "Stuck on something, or looking for collaborators."},
+      {"slug": "tools-and-workflows", "name": "Tools & workflows", "purpose": "What you build with, and how."}
+    ]},
+    {"name": "Think", "channels": [
+      {"slug": "ai-discussion", "name": "AI discussion", "purpose": "Models, agents, and where this is all going."},
+      {"slug": "ai-and-politics", "name": "AI & politics", "purpose": "Policy, regulation and elections."},
+      {"slug": "world-issues", "name": "World issues", "purpose": "Everything bigger than AI."}
+    ]},
+    {"name": "Project", "channels": [
+      {"slug": "ideas-and-decisions", "name": "Ideas & decisions", "purpose": "Shaping VibeCodeUnited itself."}
+    ]}
+  ],
+  "limits": {
+    "postsPerMinute": 6,
+    "titleMax": 140,
+    "bodyMax": 5000,
+    "authorMax": 40,
+    "topicsPerPage": 50,
+    "liveConnections": 2000
+  }
+}
