@@ -35,26 +35,6 @@ document.addEventListener('keydown', event => {
   }
 });
 
-const copy = $('#copy-template');
-copy.hidden = false;
-let resetCopy;
-copy.addEventListener('click', async () => {
-  const template = $('#template');
-  const label = copy.querySelector('span');
-  try {
-    await navigator.clipboard.writeText(template.textContent);
-    label.textContent = 'Template copied';
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents(template);
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    label.textContent = 'Text selected for copying';
-  }
-  clearTimeout(resetCopy);
-  resetCopy = setTimeout(() => { label.textContent = 'Copy template'; }, 3000);
-});
-
 // Rasterize in CSS units, capping the backing buffer on high-density screens.
 function surface(canvas) {
   const ctx = canvas.getContext('2d');
@@ -84,7 +64,6 @@ const mute = $('#volume');
 const invitation = $('#invitation');
 const enter = $('#enter');
 const skip = $('#close-film');
-const player = $('.anthem');
 const listen = $('#listen');
 const volume = $('#song-volume');
 const meter = $('#meter');
@@ -98,7 +77,6 @@ let w, h, stars, scene;
 let phase = 'site', idleSince = 0, lastFrame = 0, started = 0, opening = 0, travel = 0, elapsed = 0;
 let frame, reactiveFrame, originalFocus;
 let look = [0,0], targetLook = [0,0];
-let heroVisible = true;
 
 function setFrame() {
   ({w, h} = resize());
@@ -129,9 +107,8 @@ function updatePlayer() {
   toggleIcon(mute, anthem.muted ? 'Unmute sound' : 'Mute sound', anthem.muted ? 'mute' : 'sound');
   meter.hidden = !audible || motion.matches || root.classList.contains('paused');
   $('.wave').toggleAttribute('hidden', !meter.hidden);
-  player.classList.toggle('docked', active && !heroVisible);
   cancelAnimationFrame(reactiveFrame);
-  if (audible && !motion.matches && !document.hidden && heroVisible) {
+  if (audible && !motion.matches && !document.hidden) {
     reactiveFrame = requestAnimationFrame(react);
   } else {
     hero.style.removeProperty('--resonance');
@@ -168,12 +145,6 @@ mute.addEventListener('click', () => {
   anthem.setMuted(muted);
   if (!muted && !anthem.playing && phase === 'journey') void anthem.play();
 });
-if ('IntersectionObserver' in window) {
-  new IntersectionObserver(([entry]) => {
-    heroVisible = entry.isIntersecting;
-    updatePlayer();
-  }, {threshold: 0}).observe(hero);
-}
 
 function drawSpace(t, background, energy) {
   const speed = ease(5.35, 8.45, t);
