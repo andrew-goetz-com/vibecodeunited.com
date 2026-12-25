@@ -14,8 +14,8 @@ test('cinematic landing and media', async t => {
     assert.doesNotMatch(html, /suno\.com|<(audio|iframe|embed)\b|\bautoplay\b|src="https?:/i);
     assert.match(html, /<dialog id="film"/);
     assert.match(html, /id="enter"/);
-    assert.match(html, /Open silently/);
-    assert.match(html, /Skip experience/);
+    assert.match(html, /Mute sound/);
+    assert.match(html, /Skip intro/);
     assert.match(html, /vcu-seen/);
     assert.match(html, /prefers-reduced-motion/);
     assert.match(html, /Respect copyright and terms of service/);
@@ -52,14 +52,13 @@ test('cinematic landing and media', async t => {
     assert.equal(bad.status, 416);
   });
 
-  await t.test('visitors open and cross through separate actions, without a media timeline', async () => {
+  await t.test('one entrance starts the continuous cinematic, no playback controls', async () => {
     const script = await (await fetch(base+'/app.js')).text();
-    assert.doesNotMatch(html, /type="range"|Playback position|0:00 \/ 0:14/);
-    assert.match(html, /The door is yours to open/);
-    assert.match(script, /phase === 'invite' \? openDoor\(anthem.available\) : crossDoor\(\)/);
-    assert.match(script, /phase === 'crossing' && now-crossAt >= 850/);
+    assert.doesNotMatch(html, /type="range"|Playback position|0:00 \/ 0:14|Step through/);
+    assert.match(html, /Enter VibeCodeUnited/);
+    assert.match(script, /enter.addEventListener\('click', beginJourney\)/);
+    assert.match(script, /elapsed >= INTRO_SECONDS/);
     assert.match(script, /pointermove/);
-    assert.match(script, /wheel/);
-    assert.doesNotMatch(script, /time = anthem\.currentTime/);
+    assert.doesNotMatch(script, /wheel|ArrowUp/);
   });
 });

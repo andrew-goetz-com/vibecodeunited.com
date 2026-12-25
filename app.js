@@ -1,4 +1,4 @@
-import {createAnthem} from './anthem.js';
+import {createAnthem, INTRO_SECONDS} from './anthem.js';
 import {createScene} from './portal.js';
 const $ = selector => document.querySelector(selector);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -134,13 +134,12 @@ function reveal() {
   requestAnimationFrame(draw);
 }
 
-// The portal is a space, not a timeline. Only visitor actions open or cross it.
+// One gesture starts a real-time cinematic; subtle parallax responds to the visitor.
 const film = $('#film');
 const watch = $('#watch');
 const mute = $('#volume');
 const invitation = $('#invitation');
 const enter = $('#enter');
-const quiet = $('#quiet');
 const skip = $('#close-film');
 const player = $('.anthem');
 const listen = $('#listen');
@@ -153,9 +152,9 @@ const {ctx, resize} = surface($('#space'));
 const root = document.documentElement;
 const hero = $('.hero');
 let w, h, stars, scene;
-let phase = 'site', idleSince = 0, lastFrame = 0, opening = 0, travel = 0, crossAt = 0;
+let phase = 'site', idleSince = 0, lastFrame = 0, started = 0, opening = 0, travel = 0, elapsed = 0;
 let frame, reactiveFrame, originalFocus;
-let look = [0,0], targetLook = [0,0], approach = 0;
+let look = [0,0], targetLook = [0,0];
 let heroVisible = true;
 
 function setFrame() {
@@ -177,10 +176,9 @@ function updatePlayer() {
   const audible = active && !anthem.muted;
   listen.hidden = !anthem.available;
   volume.hidden = !active;
-  mute.hidden = !anthem.available || phase === 'invite';
-  quiet.hidden = !anthem.available || phase !== 'invite';
+  mute.hidden = !anthem.available;
   if (!anthem.available) {
-    $('#sound-info').textContent = 'Move or drag to look around.';
+    $('#sound-info').textContent = 'An immersive opening';
     $('.track span').textContent = 'Community anthem';
   }
   toggleIcon(listen, active ? 'Pause Through the Threshold' : 'Play Through the Threshold', active ? 'pause' : 'play');
@@ -218,7 +216,7 @@ volume.addEventListener('click', () => anthem.setMuted(!anthem.muted));
 mute.addEventListener('click', () => {
   const muted = !anthem.muted;
   anthem.setMuted(muted);
-  if (!muted && !anthem.playing) void anthem.play();
+  if (!muted && !anthem.playing && phase === 'journey') void anthem.play();
 });
 if ('IntersectionObserver' in window) {
   new IntersectionObserver(([entry]) => {
@@ -306,39 +304,69 @@ function drawSpace(t, background, energy) {
 }
 
 
+const caption = $('#journey-caption');
+const captionKicker = $('#journey-caption-kicker');
+const captionLine = $('#journey-caption-line');
+let lastBeat = -1;
+function updateCaption(t) {
+  const early = t < 6.9;
+  const beat = early ? 0 : 1;
+  if (beat !== lastBeat) {
+    lastBeat = beat;
+    captionKicker.textContent = early ? 'A WORLD WE BUILD TOGETHER' : 'VIBECODEUNITED';
+    captionLine.textContent = early ? 'The world decides what this project will shape into.' : 'We are just opening the door.';
+  }
+  const opacity = early ? ease(1.0,2.1,t)*ease(6.35,5.7,t)
+    : ease(7.0,8.2,t)*ease(12.65,11.7,t);
+  caption.style.setProperty('--caption-opacity', opacity);
+  caption.style.setProperty('--caption-rise', (1-opacity)*10+'px');
+}
 function render(now) {
   if (motion.matches) return;
-  const t = (now - idleSince) / 1000;
+  const idle = (now-idleSince)/1000;
+  const t = phase === 'journey' ? elapsed : 0;
   const energy = anthem.muted ? 0 : anthem.sample();
   const useGL = scene && !scene.lost;
+  const pulse = ease(5.3,8.5,t)*ease(13.2,10.5,t);
   if (useGL) {
-    scene.draw({time:t, open:.025 + .975*opening, travel, audio:energy, flash:0, look});
+    scene.draw({time:idle, open:.08 + .92*opening, travel, audio:Math.min(1,energy + .32*pulse), flash:0, look:look.map(x=>x*(1-travel*.85))});
   }
   ctx.clearRect(0,0,w,h);
   if (!useGL) {
     ctx.fillStyle = '#010811';
     ctx.fillRect(0,0,w,h);
   }
-  drawSpace(2.65 + .36*opening + 2.75*travel, !useGL, energy);
-  // The pointer is a light in the space, not a cursor on a video.
+  drawSpace(2.25 + Math.sin(idle*.17)*.12 + .22*t + 1.82*travel, !useGL, energy);
+  // A soft, situated pool of light follows the viewer's gaze.
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const x = w*(.5 + look[0]*.46), y = h*(.5 - look[1]*.42);
   glow(ctx,x,y,Math.max(40,h*.18),'#24b8dc20');
+  if (phase === 'journey') {
+    const crossing = ease(12.2,INTRO_SECONDS,t);
+    // Dissolve into the same teal landscape, rather than cutting to a player.
+    if (crossing > 0) {
+      ctx.globalAlpha = crossing*.46;
+      glow(ctx,w*.5,h*.5,Math.max(w,h)*1.2,'#aefeff');
+    }
+  }
   ctx.restore();
+  if (phase === 'journey') updateCaption(t);
 }
 function tick(now) {
   if (!film.open || document.hidden) return;
-  const dt = Math.min(.05, Math.max(0,(now - lastFrame)/1000));
+  const dt = Math.min(.05, Math.max(0,(now-lastFrame)/1000));
   lastFrame = now;
-  const blend = 1 - Math.exp(-dt*7);
-  look = look.map((x,i) => x + (targetLook[i]-x)*blend);
-  const openTarget = phase === 'invite' ? 0 : 1;
-  opening += (openTarget-opening)*blend;
-  const targetTravel = phase === 'crossing' ? 1 : approach;
-  travel += (targetTravel-travel)*blend;
+  const blend = 1 - Math.exp(-dt*4.5);
+  look = look.map((x,i) => x+(targetLook[i]-x)*blend);
+  if (phase === 'journey') {
+    elapsed = Math.max(0,(now-started)/1000);
+    opening = ease(.4,5.6,elapsed);
+    // Slow approach, followed by a sweeping acceleration through the light.
+    travel = .16*ease(1.4,7.2,elapsed)+.84*ease(7.1,INTRO_SECONDS,elapsed);
+  }
   render(now);
-  if (phase === 'crossing' && now-crossAt >= 850) {
+  if (phase === 'journey' && elapsed >= INTRO_SECONDS) {
     finish(true);
     return;
   }
@@ -355,17 +383,13 @@ function showOpening(fromButton) {
   originalFocus = fromButton ? watch : null;
   if (anthem.playing) anthem.stop();
   phase = 'invite';
-  opening = travel = approach = 0;
+  opening = travel = elapsed = 0;
   look = targetLook = [0,0];
+  lastBeat = -1;
   invitation.hidden = false;
-  film.classList.remove('is-crossing','is-playing');
+  caption.hidden = true;
+  film.classList.remove('is-journey');
   film.dataset.phase = phase;
-  $('#journey-kicker').textContent = '01 / THE THRESHOLD';
-  $('#journey-title').textContent = 'The door is yours to open.';
-  $('#journey-line').textContent = 'The world decides what this project will shape into.';
-  $('#sound-info').textContent = 'Move or drag to look around.';
-  enter.textContent = 'Open the door →';
-  quiet.hidden = !anthem.available;
   film.showModal();
   if (!motion.matches) {
     setFrame();
@@ -376,30 +400,21 @@ function showOpening(fromButton) {
   startFrames();
   enter.focus({preventScroll:true});
 }
-function openDoor(withSound) {
+function beginJourney() {
   if (phase !== 'invite') return;
-  phase = 'open';
+  phase = 'journey';
   film.dataset.phase = phase;
-  approach = .18;
-  $('#journey-kicker').textContent = '02 / THE OPEN DOOR';
-  $('#journey-title').textContent = 'What will you build?';
-  $('#journey-line').textContent = 'We are just opening the door.';
-  $('#sound-info').textContent = motion.matches ? 'Enter whenever you are ready.' : 'Scroll or press ↑ to move closer. Enter whenever you are ready.';
-  enter.textContent = 'Step through →';
-  quiet.hidden = true;
-  anthem.setMuted(!withSound);
-  if (withSound) void anthem.play();
-  updatePlayer();
-  enter.focus({preventScroll:true});
-}
-function crossDoor() {
-  if (phase !== 'open') return;
+  started = performance.now();
+  elapsed = 0;
+  invitation.hidden = true;
+  caption.hidden = false;
+  film.classList.add('is-journey');
+  // The only gesture starts audio if it was left enabled. A muted visitor
+  // gets the same visuals without an unwanted audio download/playback.
+  if (anthem.available && !anthem.muted) void anthem.play();
   if (motion.matches || document.hidden) { finish(true); return; }
-  phase = 'crossing';
-  film.dataset.phase = phase;
-  film.classList.add('is-crossing');
-  crossAt = performance.now();
   skip.focus({preventScroll:true});
+  startFrames();
 }
 function finish(complete) {
   if (phase === 'site') return;
@@ -415,49 +430,33 @@ function finish(complete) {
   reveal();
 }
 function lookAt(event) {
-  if (!film.open || motion.matches || phase === 'crossing') return;
+  if (!film.open || motion.matches) return;
   const rect = film.getBoundingClientRect();
-  targetLook = [clamp((event.clientX-rect.left)/rect.width)*2-1, 1-clamp((event.clientY-rect.top)/rect.height)*2];
-}
-function move(delta) {
-  if (phase !== 'open' || motion.matches) return;
-  approach = Math.max(.08,Math.min(.72,approach+delta));
+  targetLook = [clamp((event.clientX-rect.left)/rect.width)*2-1,1-clamp((event.clientY-rect.top)/rect.height)*2];
 }
 film.addEventListener('pointermove',lookAt);
 film.addEventListener('pointerleave',() => { targetLook = [0,0]; });
-film.addEventListener('wheel',event => {
-  if (phase !== 'open') return;
-  event.preventDefault();
-  move(Math.sign(event.deltaY)*.07);
-},{passive:false});
-film.addEventListener('keydown',event => {
-  if (event.key === 'ArrowUp' || event.key.toLowerCase() === 'w') { event.preventDefault(); move(.08); }
-  if (event.key === 'ArrowDown' || event.key.toLowerCase() === 's') { event.preventDefault(); move(-.08); }
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    event.preventDefault();
-    targetLook = [Math.max(-1,Math.min(1,targetLook[0]+(event.key==='ArrowLeft' ? -.25 : .25))),targetLook[1]];
-  }
-});
 watch.addEventListener('click', () => showOpening(true));
-enter.addEventListener('click', () => phase === 'invite' ? openDoor(anthem.available) : crossDoor());
-quiet.addEventListener('click', () => openDoor(false));
+enter.addEventListener('click', beginJourney);
 skip.addEventListener('click', () => finish(false));
-film.addEventListener('cancel', event => {
-  event.preventDefault();
-  finish(false);
-});
-window.addEventListener('resize', () => {
+film.addEventListener('cancel',event => { event.preventDefault(); finish(false); });
+window.addEventListener('resize',() => {
   if (film.open && !motion.matches) { setFrame(); render(performance.now()); }
 });
-document.addEventListener('visibilitychange', () => {
+let hiddenAt = null;
+document.addEventListener('visibilitychange',() => {
   if (document.hidden) {
+    hiddenAt = performance.now();
     cancelAnimationFrame(frame);
     if (anthem.playing) anthem.pause();
-  } else if (phase === 'crossing') finish(true);
-  else startFrames();
+  } else {
+    if (hiddenAt !== null && phase === 'journey') started += performance.now()-hiddenAt;
+    hiddenAt = null;
+    startFrames();
+  }
   updatePlayer();
 });
-motion.addEventListener('change', () => {
+motion.addEventListener('change',() => {
   if (motion.matches && film.open) finish(false);
   updatePlayer();
 });

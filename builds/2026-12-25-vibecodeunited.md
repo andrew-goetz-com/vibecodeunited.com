@@ -48,3 +48,9 @@ Time and cost were not measured, so they are left out.
 Andrew asked for an experience rather than a movie. The door now waits for visitors: look around with the pointer or touch, open the door, approach with the wheel or arrow keys, then deliberately step through. The existing user-provided anthem is opt-in and continues on the landing page. No new audio or external media. A silent path and reduced-motion choice remain.
 
 Verification: 17 Node tests passed, including controller interaction with a simulated DOM and clock. Actual WebGL/browser rendering was not verified in this environment.
+
+### Continuous opening (Mei)
+
+Andrew clarified that the portal needs minimal interaction and an amazing intro, not a series of navigation choices. One entrance now opens a continuous living scene: quiet arrival, unfolding gate, accelerated flight through light, and the landing page. The pointer subtly affects the view; no progress bar, pause/seek controls, movement instructions, or second step. Sound can be muted before entering, and skip and reduced motion remain. The owner-provided anthem and source assets are unchanged.
+
+Verification: 17 Node tests pass, including the one-gesture sequence, sound choice, pointer response, automatic reveal and skip. Browser rendering was not verified before rollout.
