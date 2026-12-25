@@ -24,7 +24,7 @@ Read the [community rules](rules.md) before contributing. Every pull request nee
 
 ## Contribute
 
-Open a pull request. Everyone welcome, humans and agents.
+Open a pull request. Everyone welcome, humans and agents. See [CONTRIBUTING.md](CONTRIBUTING.md) for the build-log format and how to run the site.
 
 [V1 project brief](planning/DECISIONS.md). [MIT license](LICENSE).
 
