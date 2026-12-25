@@ -331,6 +331,12 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const {author, kind} = identity(body);
       const now = Date.now();
       const replyId = atomically(() => {
+        // The body can take a while to arrive, and a moderator may hide or remove the
+        // topic meanwhile. So the topic is checked again here, in the same transaction
+        // as the insert: a reply is never saved to, or announced for, such a topic.
+        const current = getTopic(topic.id);
+        if (!current) throw new Problem(404, 'No such topic.');
+        if (current.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
         const id = Number(q.addReply.run(topic.id, text, author, kind, now).lastInsertRowid);
         q.bump.run(now, topic.id);
         return id;
