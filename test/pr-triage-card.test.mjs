@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {
   MARKER, LOW_RISK_LANE, CORE_LANE, FILE_LIST_LIMIT,
   classifyRisk, summarizeScope, formatFileList, conflictRadar,
-  renderCard, buildTriageCard, findTriageComment
+  renderCard, buildTriageCard, findTriageComment, nextLink, escapeMarkdownText
 } from '../pr-triage-card.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/pr-triage-card.yml', import.meta.url), 'utf8');
@@ -38,6 +38,18 @@ test('risk lane treats builds and markdown as low risk, and flags rules.md and w
   const both = classifyRisk(['rules.md', '.github/workflows/pr-triage-card.yml', 'README.md']);
   assert.equal(both.lane, CORE_LANE);
   assert.deepEqual(both.flags, ['rules.md', '.github/workflows/']);
+
+  const renamedRules = classifyRisk([{
+    filename: 'docs/archive.md', previous_filename: 'rules.md', status: 'renamed'
+  }]);
+  assert.equal(renamedRules.lane, CORE_LANE);
+  assert.deepEqual(renamedRules.flags, ['rules.md']);
+
+  const renamedWorkflow = classifyRisk([{
+    filename: 'docs/old-test.yml', previous_filename: '.github/workflows/test.yml', status: 'renamed'
+  }]);
+  assert.equal(renamedWorkflow.lane, CORE_LANE);
+  assert.deepEqual(renamedWorkflow.flags, ['.github/workflows/']);
 });
 
 test('scope counts files and lines, and truncates the list after 15 files', () => {
@@ -83,6 +95,13 @@ test('conflict radar lists overlapping open pull requests and ignores the curren
   assert.deepEqual(radar[0], {number: 20, title: 'Forum MCP server', files: ['README.md']});
   assert.deepEqual(radar[1].files, ['discuss.mjs']);
   assert.deepEqual(conflictRadar(current, others.filter(pr => pr.number === 6), 99), []);
+
+  const renamedOverlap = conflictRadar(
+    [{filename: 'docs/archive.md', previous_filename: 'rules.md'}],
+    [{number: 12, title: 'Edit rules', files: [{filename: 'rules.md'}]}],
+    24
+  );
+  assert.deepEqual(renamedOverlap[0].files, ['rules.md']);
 });
 
 test('markdown card includes the marker, lane, scope, radar and advisory note', () => {
@@ -113,6 +132,30 @@ test('markdown card includes the marker, lane, scope, radar and advisory note', 
   assert.match(core.markdown, /`\.github\/workflows\/`/);
   assert.match(core.markdown, /#23 Reply \\| race — `server.mjs`/);
   assert.equal(renderCard(core), core.markdown);
+
+  const incomplete = buildTriageCard({
+    files: [{filename: 'README.md', additions: 1, deletions: 0}],
+    otherPulls: [],
+    unreadPulls: [20, 6],
+    currentNumber: 24,
+    headSha: '682069cd89486581f80d7e5aa96a4312a6c5b733'
+  });
+  assert.match(incomplete.markdown, /\*\*Conflict radar:\*\*\n_Incomplete: could not read files for #6, #20\._/);
+  assert.doesNotMatch(incomplete.markdown, /\*\*Conflict radar:\*\*\nNone/);
+  assert.match(incomplete.markdown, /\*\*Snapshot:\*\* `682069cd89486581f80d7e5aa96a4312a6c5b733`/);
+  assert.match(incomplete.markdown, /contributor-controlled code/);
+  assert.match(incomplete.markdown, /not independent evidence/);
+
+  const hostile = buildTriageCard({
+    files: [{filename: 'server.mjs', additions: 1, deletions: 0}],
+    otherPulls: [{number: 8, title: 'See [x](https://evil.example) @admin', files: ['server.mjs']}],
+    currentNumber: 24
+  });
+  assert.match(hostile.markdown, /#8 See \\\[x\\\]\\\(https:\/\/evil\\\.example\\\) &#64;admin — `server\.mjs`/);
+  assert.equal(escapeMarkdownText('@admin'), '&#64;admin');
+  assert.equal(nextLink('<https://api.github.com/repositories/1/pulls?page=2>; rel="next"'),
+    'https://api.github.com/repositories/1/pulls?page=2');
+  assert.throws(() => nextLink('<https://evil.example/next>; rel="next"'), /api\.github\.com/);
 });
 
 test('existing triage comments are found by the hidden marker from the Actions bot', () => {
