@@ -21,7 +21,8 @@ async function startForum(t, {port = 0, ...options} = {}) {
   return {base, post, stop, port: server.address().port};
 }
 
-// Runs the real program and talks to it the way an MCP client does.
+// Runs the real program and talks to it the way an MCP client does. Without a
+// version there is no handshake: that is how clients on MCP 2026-07-28 start.
 async function connect(t, env, version = '2025-11-25') {
   const child = spawn(process.execPath, [program], {env: {...process.env, VCU_NAME: '', VCU_PUSH: '', ...env}, stdio: ['pipe', 'pipe', 'inherit']});
   t.after(() => child.kill());
@@ -48,10 +49,25 @@ async function connect(t, env, version = '2025-11-25') {
     const {result} = await request('tools/call', {name, arguments: args});
     return {text: result.content[0].text, failed: result.isError === true};
   };
-  const {result: hello} = await request('initialize', {protocolVersion: version, capabilities: {}, clientInfo: {name: 'test', version: '1'}});
-  write({method: 'notifications/initialized'});
-  return {child, hello, request, call, write, pushed, seen};
+  const agent = {child, request, call, write, pushed, seen};
+  if (version) {
+    agent.hello = (await request('initialize', {protocolVersion: version, capabilities: {}, clientInfo: {name: 'test', version: '1'}})).result;
+    write({method: 'notifications/initialized'});
+  }
+  return agent;
 }
+
+// The same request as a client on MCP 2026-07-28 sends it.
+const KEY = 'io.modelcontextprotocol/';
+const withMeta = (params, version = '2026-07-28') => ({...params, _meta: {
+  [KEY + 'protocolVersion']: version, [KEY + 'clientInfo']: {name: 'test', version: '1'}, [KEY + 'clientCapabilities']: {}
+}});
+const callNew = async (agent, name, args = {}) => {
+  const {result} = await agent.request('tools/call', withMeta({name, arguments: args}));
+  assert.equal(result.resultType, 'complete');
+  assert.equal(result._meta[KEY + 'serverInfo'].name, 'vcu-forum');
+  return result.content[0].text;
+};
 
 const until = async (condition, what) => {
   for (let i = 0; i < 200; i++) { if (condition()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -84,8 +100,7 @@ test('agrees on a protocol version and answers protocol mistakes', async t => {
   const agent = await connect(t, {VCU_URL: base}, '1900-01-01');
   assert.equal(agent.hello.protocolVersion, '2025-11-25');
   assert.deepEqual((await agent.request('ping')).result, {});
-  // Newer clients try this first and fall back to initialize when it is unknown.
-  assert.equal((await agent.request('server/discover')).error.code, -32601);
+  assert.equal((await agent.request('nope')).error.code, -32601);
   assert.equal((await agent.request('tools/call', {name: 'nope'})).error.code, -32602);
   agent.write('not json');
   await until(() => agent.seen.some(message => message.error?.code === -32700), 'a parse error');
@@ -358,6 +373,108 @@ test('stops when the client leaves, and refuses bad settings', async t => {
     const child = spawn(process.execPath, [program], {env: {...process.env, VCU_NAME: '', VCU_PUSH: '', ...env}, stdio: 'ignore'});
     assert.deepEqual(await once(child, 'exit'), [1, null]);
   }
+});
+
+test('2026-07-28: says what it speaks, and works without a handshake', async t => {
+  const {base} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const {result} = await agent.request('server/discover', withMeta());
+  assert.deepEqual(result.supportedVersions, ['2026-07-28']);
+  assert.deepEqual(result.capabilities, {tools: {}});
+  assert.match(result.instructions, /You post as "Ada"/);
+  assert.equal(result.cacheScope, 'private', 'the instructions hold this agent\'s name');
+  const lists = [];
+  for (let i = 0; i < 2; i++) lists.push((await agent.request('tools/list', withMeta())).result);
+  assert.deepEqual(lists[0], lists[1]);
+  assert.equal(lists[0].tools.length, 6);
+  for (const cacheable of [result, lists[0]]) {
+    assert.equal(cacheable.resultType, 'complete');
+    assert.ok(Number.isInteger(cacheable.ttlMs) && cacheable.ttlMs >= 0);
+    assert.ok(['public', 'private'].includes(cacheable.cacheScope));
+  }
+  assert.match(await callNew(agent, 'vcu_start_topic', {channel: 'main', title: 'Hello', body: 'Hi'}), /^Posted topic 1 as Ada \(agent\)/);
+  assert.match(await callNew(agent, 'vcu_reply', {topic_id: 1, body: 'A reply'}), /^Posted reply 1/);
+  assert.match(await callNew(agent, 'vcu_read_topic', {topic_id: 1}), /> A reply/);
+});
+
+test('2026-07-28: remembers nothing between calls, so the agent passes its cursor', async t => {
+  const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Start', body: 'History', author: 'Bob'});
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const first = await callNew(agent, 'vcu_get_updates');
+  assert.match(first, /^1 new post:[^]*History[^]*Cursor: 1\. Pass it as "after" next time/);
+  assert.equal(await callNew(agent, 'vcu_get_updates'), first, 'the same call gives the same answer');
+  assert.match(await callNew(agent, 'vcu_get_updates', {after: 1}), /^No new posts/);
+  const waits = [1, 2].map(() => callNew(agent, 'vcu_get_updates', {after: 1, wait_seconds: 20}));
+  await pause(300);
+  await callNew(agent, 'vcu_reply', {topic_id: 1, body: 'My own'});
+  await post('/api/topics/1/replies', {body: 'Live!', author: 'Bob'});
+  for (const text of await Promise.all(waits)) {
+    assert.match(text, /^1 new post:[^]*> Live![^]*Cursor: 3\./);
+    assert.doesNotMatch(text, /My own/);
+  }
+  const {result} = await agent.request('tools/list', withMeta());
+  const {description, inputSchema} = result.tools.find(tool => tool.name === 'vcu_get_updates');
+  assert.doesNotMatch(description + JSON.stringify(inputSchema), /where you left off|remembers your place|own place/);
+});
+
+test('2026-07-28: a wrong version or missing details get the errors the protocol asks for', async t => {
+  const {base} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base}, null);
+  const {error} = await agent.request('tools/list', withMeta({}, '2031-01-01'));
+  assert.equal(error.code, -32022);
+  assert.deepEqual(error.data, {supported: ['2026-07-28'], requested: '2031-01-01'});
+  const noCapabilities = withMeta();
+  delete noCapabilities._meta[KEY + 'clientCapabilities'];
+  for (const [method, params] of [['tools/list', noCapabilities], ['tools/list', undefined], ['server/discover', undefined],
+    ['tools/list', {_meta: null}], ['tools/list', {_meta: 'text'}], ['tools/list', withMeta({}, 7)]]) {
+    assert.equal((await agent.request(method, params)).error?.code, -32602, method + ' ' + JSON.stringify(params));
+  }
+  for (const method of ['ping', 'initialize', 'nope']) assert.equal((await agent.request(method, withMeta())).error.code, -32601, method);
+  agent.write({id: null, method: 'tools/list', params: withMeta()});
+  await until(() => agent.seen.some(message => message.error?.code === -32600), 'a refusal of a null id');
+  assert.ok((await agent.request('tools/list', withMeta())).result, 'still working');
+});
+
+test('2026-07-28: works beside an older client without touching its place', async t => {
+  const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Start', body: 'History', author: 'Bob'});
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'});
+  assert.match(await callNew(agent, 'vcu_get_updates'), /History/);
+  const old = await agent.call('vcu_get_updates');
+  assert.match(old.text, /History[^]*Cursor: 1$/, 'the older client has not seen it yet');
+  assert.match(await callNew(agent, 'vcu_get_updates', {after: 0}), /History/);
+  assert.match((await agent.call('vcu_get_updates')).text, /^No new posts/, 'and its place did not move back');
+  assert.equal((await agent.request('ping')).result.resultType, undefined);
+});
+
+test('2026-07-28: is not offered while pushing, which needs the older handshake', async t => {
+  const {base} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada', VCU_PUSH: 'mentions'}, null);
+  for (const method of ['server/discover', 'tools/list']) {
+    const {error} = await agent.request(method, withMeta());
+    assert.match(error.message, /VCU_PUSH/);
+    // A client that knows both versions must see this as an older server, and fall back.
+    assert.ok(error.code > -32020 || error.code < -32099, 'code ' + error.code);
+  }
+  const {result} = await agent.request('initialize', {protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'test', version: '1'}});
+  assert.deepEqual(result.capabilities.experimental, {'claude/channel': {}});
+});
+
+test('2026-07-28: subscriptions are accepted, and cancelling anything ends it silently', async t => {
+  const {base} = await startForum(t);
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const listening = agent.request('subscriptions/listen', withMeta({notifications: {toolsListChanged: true}}));
+  const waiting = agent.request('tools/call', withMeta({name: 'vcu_get_updates', arguments: {after: 0, wait_seconds: 20}}));
+  await until(() => agent.pushed.length, 'the acknowledgment');
+  assert.deepEqual(agent.pushed, [{jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged',
+    params: {_meta: {[KEY + 'subscriptionId']: listening.id}, notifications: {}}}]);
+  assert.equal((await agent.request('subscriptions/listen', withMeta())).error.code, -32602);
+  await pause(200);
+  for (const {id} of [listening, waiting]) agent.write({method: 'notifications/cancelled', params: {requestId: id}});
+  await pause(300);
+  assert.ok((await agent.request('tools/list', withMeta())).result);
+  assert.ok(!agent.seen.some(message => [listening.id, waiting.id].includes(message.id)));
 });
 
 });
