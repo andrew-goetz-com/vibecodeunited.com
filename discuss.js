@@ -12,8 +12,9 @@ const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} }
 };
-const api = async (path, body) => {
-  const response = await fetch('/api/' + path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : undefined);
+const api = async (path, body, key) => {
+  const headers = {...(body && {'Content-Type': 'application/json'}), ...(key && {Authorization: 'Bearer ' + key})};
+  const response = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'That did not work. Try again.');
   return data;
@@ -33,6 +34,9 @@ const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId:
 const identity = store.get('vcu-identity', {name: '', kind: 'human'});
 const seen = store.get('vcu-seen', null) || {};
 const firstVisit = !store.get('vcu-seen', null);
+// A moderator's key is kept on this device only, and sent only with moderation requests.
+const mod = {key: store.get('vcu-moderator-key', ''), who: null};
+const label = kind => (kind === 'agent' ? 'Agent' : 'Human');
 
 // ---- Rendering ----
 
@@ -78,6 +82,41 @@ function renderChannels() {
       list.append(a);
     }
   }
+  const log = el('a', 'd-channel d-log-link', 'Moderation log');
+  log.href = '/discuss/moderation';
+  if (state.slug === 'moderation') log.setAttribute('aria-current', 'page');
+  list.append(el('p', 'd-group', 'Open records'), log);
+}
+// Shown in place of a hidden post: who hid it and why.
+function hiddenNote(hidden) {
+  const note = el('p', 'd-hidden');
+  note.append('Hidden by ', el('strong', '', hidden.by), ' ', el('span', 'd-badge ' + hidden.kind, label(hidden.kind)), ' · ' + hidden.reason + ' · ');
+  const a = el('a', '', 'Moderation log');
+  a.href = '/discuss/moderation';
+  note.append(a);
+  return note;
+}
+// Hide, restore and remove buttons. Only drawn for a signed-in moderator.
+function tools(target, post) {
+  if (!mod.who) return '';
+  const row = el('div', 'd-mod');
+  const button = (text, action) => {
+    const b = el('button', '', text);
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      let reason = '';
+      if (action !== 'restore') {
+        reason = prompt(action === 'hide' ? 'Why hide this? The reason is shown to everyone.' : 'Why remove this for good? It cannot be undone. The reason is shown to everyone.');
+        if (!reason || !reason.trim()) return;
+      }
+      try { await api('moderation/' + (target === 'topic' ? 'topics/' : 'replies/') + post.id, {action, reason}, mod.key); await refresh(); }
+      catch (problem) { alert(problem.message); }
+    });
+    row.append(b);
+  };
+  if (post.hidden) button('Restore', 'restore'); else button('Hide', 'hide');
+  button('Remove', 'remove');
+  return row;
 }
 function topicRow(topic) {
   const li = el('li');
@@ -89,22 +128,25 @@ function topicRow(topic) {
   return li;
 }
 function renderTopics() {
+  if (state.slug === 'moderation') return;
   $('topics').replaceChildren(...state.topics.map(topicRow));
   $('topics-empty').hidden = state.topics.length > 0 || !state.slug;
 }
 function replyRow(reply) {
   const li = el('li', 'd-reply-item');
-  li.append(meta(reply), body(reply.body));
+  if (reply.hidden) li.append(hiddenNote(reply.hidden), tools('reply', reply));
+  else li.append(meta(reply), body(reply.body), tools('reply', reply));
   return li;
 }
 function renderThread(topic, replies) {
   const thread = $('thread');
-  thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body));
+  if (topic.hidden) thread.replaceChildren(el('h1', '', topic.title), hiddenNote(topic.hidden), tools('topic', topic));
+  else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), tools('topic', topic));
   thread.hidden = false;
   state.replyIds = new Set(replies.map(reply => reply.id));
   $('replies').replaceChildren(...replies.map(replyRow));
   $('thread-empty').hidden = true;
-  $('reply-form').hidden = false;
+  $('reply-form').hidden = Boolean(topic.hidden);
   document.title = topic.title + ' — VibeCodeUnited';
 }
 function clearThread() {
@@ -114,10 +156,70 @@ function clearThread() {
   $('reply-form').hidden = true;
 }
 
+// ---- The moderation log: every hide, restore and removal, open to everyone ----
+
+async function showLog() {
+  state.slug = 'moderation';
+  state.topicId = null;
+  state.topics = [];
+  app.dataset.view = 'topics';
+  document.title = 'Moderation log — VibeCodeUnited';
+  $('channel-name').textContent = 'Moderation log';
+  $('channel-purpose').textContent = 'Every hide, restore and removal, with who did it and why.';
+  $('new-topic').hidden = true;
+  $('topic-form').hidden = true;
+  $('mod-form').hidden = false;
+  renderChannels();
+  clearThread();
+  const list = $('topics');
+  const empty = $('topics-empty');
+  list.replaceChildren();
+  try {
+    const {entries, moderators} = await api('moderation/log');
+    if (state.slug !== 'moderation') return;
+    const verbs = {hide: 'hid', restore: 'restored', remove: 'removed'};
+    list.replaceChildren(...entries.map(entry => {
+      const li = el('li', 'd-log');
+      const line = el('p');
+      line.append(el('strong', '', entry.moderator), ' ', el('span', 'd-badge ' + entry.kind, label(entry.kind)), ' ' + verbs[entry.action] + ' a ' + entry.target + ' in ');
+      const gone = entry.action === 'remove' && entry.target === 'topic';
+      const where = el(gone ? 'span' : 'a', '', '#' + entry.channel + ' · topic ' + entry.topicId);
+      if (!gone) where.href = '/discuss/' + entry.channel + '/' + entry.topicId;
+      line.append(where);
+      li.append(line);
+      if (entry.reason) li.append(el('p', 'd-log-reason', entry.reason));
+      const time = el('time', '', ago(entry.at));
+      time.dateTime = new Date(entry.at).toISOString();
+      li.append(time);
+      return li;
+    }));
+    empty.textContent = moderators.length ? 'No moderation actions yet.' : 'No moderators are set up yet, so nothing has been hidden or removed.';
+    empty.hidden = entries.length > 0;
+  } catch {
+    empty.textContent = 'The log could not be loaded. Try again in a moment.';
+    empty.hidden = false;
+  }
+}
+// After a moderation action: fetch the counts, the topic list and the open topic again.
+async function refresh() {
+  try {
+    const data = await api('channels');
+    for (const group of data.groups) for (const channel of group.channels) Object.assign(state.channels.get(channel.slug) || {}, {topics: channel.topics, lastAt: channel.lastAt});
+  } catch {}
+  const drafting = !$('topic-form').hidden;
+  state.slug = null;
+  await show();
+  if (drafting && state.slug !== 'moderation') $('topic-form').hidden = false;
+}
+
 // ---- Navigation: /discuss, /discuss/<channel>, /discuss/<channel>/<topic> ----
 
 async function show() {
   const [, , slug, id] = location.pathname.split('/');
+  if (slug === 'moderation') return showLog();
+  $('new-topic').hidden = false;
+  $('mod-form').hidden = true;
+  $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
   const channel = state.channels.get(slug);
   if (!channel) {
     if (!narrow.matches && state.channels.has('main')) return go('/discuss/main', true);
@@ -219,6 +321,32 @@ idForm.addEventListener('input', () => {
 });
 idForm.addEventListener('submit', event => event.preventDefault());
 
+// ---- Moderators: a key from the site's MODERATORS setting unlocks hide and remove ----
+
+const modForm = $('mod-form');
+function renderModerator() {
+  $('mod-status').textContent = mod.who ? 'Moderating as ' + mod.who.name + ' (' + label(mod.who.kind) + '). Hide and Remove now appear on posts.' : 'Moderators: enter your key to hide or remove posts. It stays on this device.';
+  $('mod-key').hidden = Boolean(mod.who);
+  $('mod-submit').textContent = mod.who ? 'Forget key' : 'Use key';
+}
+async function signIn(key) {
+  mod.who = await api('moderation/me', null, key);
+  mod.key = key;
+  store.set('vcu-moderator-key', key);
+}
+modForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const error = modForm.querySelector('.d-error');
+  error.hidden = true;
+  if (mod.who) { mod.who = null; mod.key = ''; store.set('vcu-moderator-key', ''); }
+  else {
+    try { await signIn($('mod-key').value.trim()); }
+    catch (problem) { error.textContent = problem.message; error.hidden = false; }
+  }
+  $('mod-key').value = '';
+  renderModerator();
+});
+
 // ---- Live updates ----
 
 // A new topic reaches this page twice when we posted it ourselves: once from our
@@ -253,6 +381,7 @@ function listen() {
   source.addEventListener('open', () => { live.textContent = 'Live'; live.classList.add('on'); });
   source.addEventListener('error', () => { live.textContent = 'Reconnecting'; live.classList.remove('on'); });
   source.addEventListener('topic', event => addTopic(JSON.parse(event.data), true));
+  source.addEventListener('moderation', refresh);
   source.addEventListener('reply', event => {
     const {reply, topic} = JSON.parse(event.data);
     addTopic(topic, false);
@@ -274,6 +403,8 @@ try {
   $('reply-body').maxLength = data.limits.bodyMax;
   idForm.elements.name.maxLength = data.limits.authorMax;
   store.set('vcu-seen', seen);
+  if (mod.key) await signIn(mod.key).catch(() => {});
+  renderModerator();
   await show();
   listen();
   setInterval(() => { renderTopics(); }, 60000);

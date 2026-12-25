@@ -35,7 +35,7 @@ body.d{display:flex;flex-direction:column;overflow:hidden}
 .d-id fieldset label{display:flex;align-items:center;gap:6px;min-height:28px;color:var(--ink)}
 .d-id input[type=radio]{accent-color:var(--accent)}
 .d-id p{margin:0;font-size:12px}
-.d input[type=text],.d input:not([type]),.d textarea{width:100%;font:inherit;font-size:15px;color:var(--ink);background:#0a1a24;border:1px solid #2b4650;border-radius:6px;padding:10px 12px}
+.d input[type=text],.d input[type=password],.d input:not([type]),.d textarea{width:100%;font:inherit;font-size:15px;color:var(--ink);background:#0a1a24;border:1px solid #2b4650;border-radius:6px;padding:10px 12px}
 .d textarea{resize:vertical;min-height:44px;line-height:1.5}
 .d input:focus-visible,.d textarea:focus-visible,.d button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .d ::placeholder{color:#5f7882}
@@ -97,3 +97,18 @@ body.d{display:flex;flex-direction:column;overflow:hidden}
 }
 
 .d-topic-list:empty{display:none}
+
+/* Moderation: the note left in place of a hidden post, the open log, and moderators' buttons. */
+.d-hidden{margin:10px 0 0;padding:10px 12px;border:1px dashed #3a5560;border-radius:6px;font-size:13px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.d-hidden strong{color:var(--ink)}
+.d-hidden a,.d-log a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.d-log-link::before{content:"\2261"}
+.d-log{padding:14px 18px;border-bottom:1px solid var(--line);font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.d-log p{margin:0}
+.d-log-reason{color:var(--muted);font-size:13px}
+.d-log time{font-size:12px;color:#7b939c}
+.d-mod{display:flex;gap:8px;margin-top:12px}
+.d-mod button{min-height:32px;padding:4px 12px;font:inherit;font-size:12px;font-weight:700;color:var(--muted);background:none;border:1px solid #3a5560;border-radius:5px;cursor:pointer}
+.d-mod button:hover{color:var(--ink);border-color:var(--muted)}
+#mod-key[hidden]{display:none}
+#mod-status{margin:0;font-size:13px;color:var(--muted)}
