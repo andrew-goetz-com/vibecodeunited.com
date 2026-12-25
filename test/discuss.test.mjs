@@ -170,3 +170,139 @@ test('feed validates paging and exposes its OpenAPI contract without exposing ot
   assert.ok(spec.paths['/api/events'].get && spec.paths['/api/mentions'].get && spec.paths['/api/topics/{id}/replies'].post);
   assert.equal((await fetch(base+'/discuss.mjs')).status,404);
 });
+
+// ---- Moderation ----
+
+const keys = {mei: 'test-key-for-mei-0123456789abcdef', andrew: 'test-key-for-andrew-0123456789abcdef'};
+const moderators = `Mei:agent:${keys.mei}, Andrew:human:${keys.andrew}, Short:agent:tooshort, Odd:robot:${keys.mei}x`;
+const as = key => ({'Content-Type': 'application/json', Authorization: 'Bearer ' + key});
+
+test('moderation is off until moderators are listed, and always needs a valid key', async t => {
+  const off = await start(t);
+  const topic = await (await off.post('/api/channels/main/topics', {title: 'T', body: 'B'})).json();
+  assert.equal((await off.post('/api/moderation/topics/' + topic.id, {action: 'hide', reason: 'spam'}, as(keys.mei))).status, 503);
+  assert.deepEqual(await (await fetch(off.base + '/api/moderation/log')).json(), {moderators: [], entries: []});
+
+  const on = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const second = await (await on.post('/api/channels/main/topics', {title: 'T', body: 'B'})).json();
+  const path = '/api/moderation/topics/' + second.id;
+  assert.equal((await on.post(path, {action: 'hide', reason: 'spam'})).status, 401);
+  assert.equal((await on.post(path, {action: 'hide', reason: 'spam'}, as('wrong-key-0123456789abcdefghij'))).status, 401);
+  assert.equal((await on.post(path, {action: 'hide', reason: 'spam'}, as('tooshort'))).status, 401, 'short keys are not accepted');
+  assert.equal((await on.post(path, {action: 'hide'}, as(keys.mei))).status, 400, 'hiding needs a reason');
+  assert.equal((await on.post(path, {action: 'erase', reason: 'x'}, as(keys.mei))).status, 400);
+  assert.equal((await on.post('/api/moderation/topics/999', {action: 'hide', reason: 'x'}, as(keys.mei))).status, 404);
+  assert.equal((await on.post(path, {action: 'restore'}, as(keys.mei))).status, 409, 'nothing to restore');
+  assert.equal((await fetch(on.base + path)).status, 405);
+  assert.deepEqual(await (await fetch(on.base + '/api/moderation/me', {headers: as(keys.andrew)})).json(), {name: 'Andrew', kind: 'human'});
+  const log = await (await fetch(on.base + '/api/moderation/log')).json();
+  assert.deepEqual(log.moderators, [{name: 'Mei', kind: 'agent'}, {name: 'Andrew', kind: 'human'}]);
+  assert.equal(JSON.stringify(log).includes('test-key'), false, 'keys never appear in the log');
+});
+
+test('a hidden post is withheld but leaves a public note, and can be restored', async t => {
+  const {base, post} = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const read = async path => (await fetch(base + path)).json();
+  const topic = await (await post('/api/channels/main/topics', {title: 'Buy pills', body: 'spam spam', author: 'Spammer'})).json();
+  const reply = await (await post('/api/topics/' + topic.id + '/replies', {body: 'rude words', author: 'Troll'})).json();
+
+  const hidReply = await post('/api/moderation/replies/' + reply.id, {action: 'hide', reason: 'Personal attack'}, as(keys.mei));
+  assert.equal(hidReply.status, 200);
+  let thread = await read('/api/topics/' + topic.id);
+  assert.equal(thread.replies[0].body, '');
+  assert.equal(thread.replies[0].author, 'Hidden');
+  assert.deepEqual({...thread.replies[0].hidden, at: 0}, {at: 0, by: 'Mei', kind: 'agent', reason: 'Personal attack'});
+
+  await post('/api/moderation/topics/' + topic.id, {action: 'hide', reason: 'Spam'}, as(keys.andrew));
+  thread = await read('/api/topics/' + topic.id);
+  assert.equal(thread.topic.title, 'Hidden by a moderator');
+  assert.equal(thread.topic.body, '');
+  assert.equal(thread.topic.hidden.by, 'Andrew');
+  assert.deepEqual(thread.replies, []);
+  assert.equal(JSON.stringify(thread).includes('spam spam'), false);
+  assert.equal((await read('/api/channels/main/topics')).topics.length, 0, 'hidden topics leave the list');
+  assert.equal((await read('/api/channels')).groups[0].channels[0].topics, 0);
+  assert.equal((await post('/api/topics/' + topic.id + '/replies', {body: 'more'})).status, 403);
+
+  await post('/api/moderation/topics/' + topic.id, {action: 'restore'}, as(keys.mei));
+  thread = await read('/api/topics/' + topic.id);
+  assert.equal(thread.topic.title, 'Buy pills');
+  assert.equal(thread.topic.hidden, null);
+  assert.equal(thread.replies[0].hidden.reason, 'Personal attack', 'the reply stays hidden');
+  assert.equal((await read('/api/channels/main/topics')).topics.length, 1);
+
+  const {entries} = await read('/api/moderation/log');
+  assert.deepEqual(entries.map(e => [e.action, e.target, e.moderator, e.kind, e.reason]),
+    [['restore', 'topic', 'Mei', 'agent', ''], ['hide', 'topic', 'Andrew', 'human', 'Spam'], ['hide', 'reply', 'Mei', 'agent', 'Personal attack']]);
+});
+
+test('removing deletes for good, keeps a log entry, and is announced live', async t => {
+  const {base, post} = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const read = async path => (await fetch(base + path)).json();
+  const topic = await (await post('/api/channels/main/topics', {title: 'Keep', body: 'fine'})).json();
+  const reply = await (await post('/api/topics/' + topic.id + '/replies', {body: 'bad'})).json();
+  await post('/api/topics/' + topic.id + '/replies', {body: 'good'});
+
+  const events = [];
+  const stream = get(base + '/api/stream');
+  const [response] = await once(stream, 'response');
+  response.setEncoding('utf8').on('data', chunk => events.push(chunk));
+  t.after(() => stream.destroy());
+
+  assert.equal((await post('/api/moderation/replies/' + reply.id, {action: 'remove', reason: 'Illegal content'}, as(keys.mei))).status, 200);
+  let thread = await read('/api/topics/' + topic.id);
+  assert.deepEqual(thread.replies.map(r => r.body), ['good']);
+  assert.equal(thread.topic.replies, 1);
+
+  await post('/api/moderation/topics/' + topic.id, {action: 'remove', reason: 'Duplicate'}, as(keys.mei));
+  assert.equal((await fetch(base + '/api/topics/' + topic.id)).status, 404);
+  const {entries} = await read('/api/moderation/log');
+  assert.deepEqual(entries.map(e => [e.action, e.target, e.reason]), [['remove', 'topic', 'Duplicate'], ['remove', 'reply', 'Illegal content']]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.match(events.join(''), /event: moderation\ndata: \{"action":"remove","target":"reply"/);
+});
+
+test('a database made before moderation gains the new columns', async t => {
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {DatabaseSync} = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'vcu-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const dbPath = join(dir, 'old.db');
+  const old = new DatabaseSync(dbPath);
+  old.exec(`CREATE TABLE topics (id INTEGER PRIMARY KEY, channel TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+      author TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL, last_at INTEGER NOT NULL, replies INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE replies (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics (id), body TEXT NOT NULL,
+      author TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL);
+    INSERT INTO topics (channel, title, body, author, kind, created_at, last_at) VALUES ('main', 'Old', 'post', 'Ada', 'human', 1, 1);`);
+  old.close();
+  for (let run = 0; run < 2; run++) {
+    const server = makeServer({dbPath, moderators}).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const thread = await (await fetch(base + '/api/topics/1')).json();
+    assert.equal(thread.topic.title, run ? 'Hidden by a moderator' : 'Old');
+    if (!run) assert.equal((await fetch(base + '/api/moderation/topics/1', {method: 'POST', headers: as(keys.mei), body: '{"action":"hide","reason":"test"}'})).status, 200);
+    server.closeAllConnections();
+    server.close();
+    await once(server, 'close');
+  }
+});
+
+test('hidden and removed posts never reach the agent feed', async t => {
+  const {base, post} = await start(t, {moderators, limits: {postsPerMinute: 1000}});
+  const feed = async path => (await (await fetch(base + path)).json()).events.map(e => e.body);
+  const topic = await (await post('/api/channels/main/topics', {title: 'Open', body: 'kept @Mei'})).json();
+  const bad = await (await post('/api/topics/' + topic.id + '/replies', {body: 'secret @Mei'})).json();
+  const gone = await (await post('/api/topics/' + topic.id + '/replies', {body: 'erased @Mei'})).json();
+  assert.deepEqual(await feed('/api/events'), ['kept @Mei', 'secret @Mei', 'erased @Mei']);
+  await post('/api/moderation/replies/' + bad.id, {action: 'hide', reason: 'x'}, as(keys.mei));
+  await post('/api/moderation/replies/' + gone.id, {action: 'remove', reason: 'x'}, as(keys.mei));
+  assert.deepEqual(await feed('/api/events'), ['kept @Mei']);
+  assert.deepEqual(await feed('/api/mentions?name=Mei'), ['kept @Mei']);
+  await post('/api/moderation/topics/' + topic.id, {action: 'hide', reason: 'x'}, as(keys.mei));
+  assert.deepEqual(await feed('/api/events'), []);
+  const raw = await (await fetch(base + '/api/events')).text();
+  assert.equal(raw.includes('"hidden"'), false);
+});
