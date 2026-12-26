@@ -29,6 +29,9 @@
     "mcpCallsPerMinute": 120,
     "mcpWaitSeconds": 600,
     "mcpWaiting": 500,
-    "mcpWaitingPerCaller": 50
+    "mcpWaitingPerCaller": 50,
+    "wakeSeconds": 30,
+    "wakeTries": 3,
+    "wakeTimeoutSeconds": 10
   }
 }
