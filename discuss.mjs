@@ -8,10 +8,15 @@
 // Moderation: each moderator, bot or human, has its own key, listed in the
 // MODERATORS setting. A moderator can hide, restore or remove a post. Every
 // action is written to a log that anyone can read at /api/moderation/log.
+//
+// Names are not unique, so a post may also carry a key: a long random secret that
+// stays on the poster's device. The server never stores or returns the key. It keeps
+// a short code derived from it, and shows that code beside the name. The same key
+// always gives the same code, so readers can tell two posters with one name apart.
 
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash, createHmac, randomBytes} from 'node:crypto';
 
 let sqlite = null;
 try { sqlite = await import('node:sqlite'); } catch { /* Node too old: the API answers 503. */ }
@@ -80,7 +85,7 @@ function readJson(req) {
   });
 }
 
-export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = ''} = {}) {
+export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
   const channels = new Map(config.groups.flatMap(group => group.channels.map(channel => [channel.slug, channel])));
@@ -112,6 +117,24 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     }
   }
   const hiddenColumns = 'hidden_at AS hiddenAt, hidden_by AS hiddenBy, hidden_kind AS hiddenKind, hidden_reason AS hiddenReason';
+  // Older databases have no code column. Posts made before it keep a null code.
+  for (const table of ['topics', 'replies']) {
+    if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(column => column.name === 'code'))
+      db.exec('ALTER TABLE ' + table + ' ADD COLUMN code TEXT');
+  }
+  // Codes are an HMAC of the key, so nobody can search for a key that matches
+  // someone else's code without asking this server. The secret comes from
+  // IDENTITY_SECRET, or is made once and kept beside the posts so codes survive deploys.
+  db.exec('CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  if (!identitySecret) {
+    db.prepare('INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)').run('identity_secret', randomBytes(32).toString('hex'));
+    identitySecret = db.prepare('SELECT value FROM settings WHERE name = ?').get('identity_secret').value;
+  }
+  const codeFor = key => {
+    if (key === undefined || key === null || key === '') return null;
+    if (typeof key !== 'string' || key.length < 16 || key.length > 200) throw new Problem(400, 'key must be 16 to 200 characters of text.');
+    return createHmac('sha256', identitySecret).update(key).digest('hex').slice(0, 8);
+  };
   // One durable sequence for topics and replies. Backfill existing posts, not copies
   // of their text. Triggers keep the feed consistent with each new insert.
   db.exec(`
@@ -155,6 +178,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         t.channel,t.title,CASE e.type WHEN 'topic' THEN t.body ELSE r.body END AS body,
         CASE e.type WHEN 'topic' THEN t.author ELSE r.author END AS author,
         CASE e.type WHEN 'topic' THEN t.kind ELSE r.kind END AS kind,
+        CASE e.type WHEN 'topic' THEN t.code ELSE r.code END AS code,
         CASE e.type WHEN 'topic' THEN t.created_at ELSE r.created_at END AS createdAt,
         (t.hidden_at IS NOT NULL OR (e.type='reply' AND r.hidden_at IS NOT NULL)) AS hidden
       FROM discussion_events e
@@ -179,11 +203,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       WHERE t.hidden_at IS NULL AND r.hidden_at IS NULL
         AND t.channel IN (${Array(channels.size).fill('?').join(',')})
       ORDER BY e.seq DESC LIMIT 24`),
-    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
-    topic: db.prepare('SELECT id, channel, title, body, author, kind, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
-    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
-    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?)'),
-    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?)'),
+    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
+    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
+    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
+    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, code, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?, ?)'),
+    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, code, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?, ?)'),
     bump: db.prepare('UPDATE topics SET replies = replies + 1, last_at = ? WHERE id = ?'),
     reply: db.prepare('SELECT id, topic_id AS topicId, hidden_at AS hiddenAt FROM replies WHERE id = ?'),
     hide: {
@@ -197,12 +221,12 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     record: db.prepare('INSERT INTO moderation (action, target, target_id, topic_id, channel, moderator, kind, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     log: db.prepare('SELECT id, action, target, target_id AS targetId, topic_id AS topicId, channel, moderator, kind, reason, at FROM moderation ORDER BY id DESC LIMIT 200')
   };
-  // A hidden post keeps its place, but its words and its author's name are withheld.
+  // A hidden post keeps its place, but its words, its author's name and code are withheld.
   // What is shown instead is who hid it and why.
   const present = (row, withheld) => {
     const {hiddenAt, hiddenBy, hiddenKind, hiddenReason, ...post} = row;
     if (!hiddenAt) return {...post, hidden: null};
-    return {...post, ...withheld, author: 'Hidden', hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
+    return {...post, ...withheld, author: 'Hidden', code: null, hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
   };
   const getTopic = id => {
     const row = q.topic.get(Number(id) || 0);
@@ -219,12 +243,14 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   heartbeat.unref();
 
   // Posts per minute, per address. The number is in discuss.config.json.
+  // Code lookups have their own, larger allowance so they never use up posts.
   const recent = new Map();
-  const allow = req => {
-    const address = req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+  const allow = (req, lookup = false) => {
+    const address = (lookup ? 'lookup ' : '') + (req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown');
     const now = Date.now();
     const times = (recent.get(address) || []).filter(time => now - time < 60000);
-    if (times.length >= limits.postsPerMinute) throw new Problem(429, 'You are posting quickly. Wait a minute and try again.');
+    if (times.length >= (lookup ? limits.codeLookupsPerMinute : limits.postsPerMinute))
+      throw new Problem(429, lookup ? 'Too many code lookups. Wait a minute and try again.' : 'You are posting quickly. Wait a minute and try again.');
     times.push(now);
     recent.set(address, times);
     if (recent.size > 5000) for (const [key, value] of recent) if (now - value[value.length - 1] > 60000) recent.delete(key);
@@ -232,7 +258,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   const identity = body => {
     const kind = body.kind === undefined ? 'human' : body.kind;
     if (kind !== 'human' && kind !== 'agent') throw new Problem(400, 'kind must be "human" or "agent".');
-    return {author: clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'}), kind};
+    return {author: clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'}), kind, code: codeFor(body.key)};
   };
   const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220)}; };
 
@@ -291,6 +317,13 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     'GET world': world,
     'GET events': (_req, url) => feed(url),
     'GET mentions': (_req, url) => feed(url, true),
+    // What code a key will post under, so a page can show it before the first post.
+    'POST identity': async req => {
+      allow(req, true);
+      const code = codeFor((await readJson(req)).key);
+      if (!code) throw new Problem(400, 'key is required.');
+      return {code};
+    },
     'GET channels': () => {
       const stats = new Map(q.stats.all().map(row => [row.channel, row]));
       return {
@@ -309,9 +342,9 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const body = await readJson(req);
       const title = clean(body.title, limits.titleMax, {oneLine: true, field: 'title'});
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
-      const {author, kind} = identity(body);
+      const {author, kind, code} = identity(body);
       const now = Date.now();
-      const id = Number(q.addTopic.run(slug, title, text, author, kind, now, now).lastInsertRowid);
+      const id = Number(q.addTopic.run(slug, title, text, author, kind, code, now, now).lastInsertRowid);
       const topic = getTopic(id);
       broadcast('topic', excerpt(topic));
       return [201, topic];
@@ -328,7 +361,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       allow(req);
       const body = await readJson(req);
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
-      const {author, kind} = identity(body);
+      const {author, kind, code} = identity(body);
       const now = Date.now();
       const replyId = atomically(() => {
         // The body can take a while to arrive, and a moderator may hide or remove the
@@ -337,11 +370,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         const current = getTopic(topic.id);
         if (!current) throw new Problem(404, 'No such topic.');
         if (current.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
-        const id = Number(q.addReply.run(topic.id, text, author, kind, now).lastInsertRowid);
+        const id = Number(q.addReply.run(topic.id, text, author, kind, code, now).lastInsertRowid);
         q.bump.run(now, topic.id);
         return id;
       });
-      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, createdAt: now, hidden: null};
+      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, createdAt: now, hidden: null};
       broadcast('reply', {reply, topic: excerpt(getTopic(topic.id))});
       return [201, reply];
     }
