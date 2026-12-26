@@ -33,14 +33,26 @@ const narrow = matchMedia('(max-width: 860px)');
 
 const app = $('app');
 const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set(),
-  loading: false, failed: false, missing: ''};
+  loading: false, failed: false, missing: '',
+  // Live posts since the open list and the open topic were last asked for. An answer
+  // may have been written before them, so they are added to it when it arrives.
+  newTopics: [], newReplies: []};
+// Answers can arrive out of order. Each view and each list read takes the next number,
+// and an answer is used only while its number is still the latest.
+let views = 0, listReads = 0;
 const identity = store.get('vcu-identity', {name: '', kind: 'human'});
 // The device key: a random secret made on the first visit and kept here. The server
 // turns it into the short code shown beside the name. There is no account behind it.
 const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-if (typeof identity.key !== 'string' || identity.key.length < 16) {
+const usableKey = key => typeof key === 'string' && key.length >= 16;
+if (!usableKey(identity.key)) {
   identity.key = newKey();
   store.set('vcu-identity', identity);
+}
+// Another tab can change the name, label or key. What is stored is the current one.
+function readIdentity() {
+  const saved = store.get('vcu-identity', {});
+  if (usableKey(saved.key)) Object.assign(identity, saved);
 }
 const seen = store.get('vcu-seen', null) || {};
 const firstVisit = !store.get('vcu-seen', null);
@@ -161,7 +173,10 @@ function replyRow(reply) {
   else li.append(meta(reply), body(reply.body), tools('reply', reply));
   return li;
 }
-function renderThread(topic, replies) {
+function renderThread(topic, answered) {
+  const known = new Set(answered.map(reply => reply.id));
+  const replies = topic.hidden ? answered : [...answered, ...state.newReplies.filter(reply => !known.has(reply.id))];
+  state.newReplies = [];
   const thread = $('thread');
   if (topic.hidden) thread.replaceChildren(el('h1', '', topic.title), hiddenNote(topic.hidden), tools('topic', topic));
   else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), tools('topic', topic));
@@ -175,6 +190,7 @@ function renderThread(topic, replies) {
 function clearThread(message = 'Pick a topic to read it here.') {
   $('thread').hidden = true;
   $('replies').replaceChildren();
+  state.replyIds = new Set();
   $('thread-empty').textContent = message;
   $('thread-empty').hidden = false;
   $('reply-form').hidden = true;
@@ -182,7 +198,8 @@ function clearThread(message = 'Pick a topic to read it here.') {
 
 // ---- The moderation log: every hide, restore and removal, open to everyone ----
 
-async function showLog() {
+async function showLog(view) {
+  const again = state.slug === 'moderation';
   state.slug = 'moderation';
   state.topicId = null;
   state.topics = [];
@@ -197,10 +214,10 @@ async function showLog() {
   clearThread();
   const list = $('topics');
   const empty = $('topics-empty');
-  list.replaceChildren();
+  if (!again) list.replaceChildren();
   try {
     const {entries, moderators} = await api('moderation/log');
-    if (state.slug !== 'moderation') return;
+    if (view !== views) return;
     const verbs = {hide: 'hid', restore: 'restored', remove: 'removed'};
     list.replaceChildren(...entries.map(entry => {
       const li = el('li', 'd-log');
@@ -220,27 +237,29 @@ async function showLog() {
     empty.textContent = moderators.length ? 'No moderation actions yet.' : 'No moderators are set up yet, so nothing has been hidden or removed.';
     empty.hidden = entries.length > 0;
   } catch {
+    if (view !== views) return;
     empty.textContent = 'The log could not be loaded. Try again in a moment.';
     empty.hidden = false;
   }
 }
-// After a moderation action: fetch the counts, the topic list and the open topic again.
+// After a moderation action or a gap in the live stream: fetch the topic list, the
+// open topic and the counts again. What is on screen stays until the answers arrive.
 async function refresh() {
+  const shown = show(true);
   try {
     const data = await api('channels');
     for (const group of data.groups) for (const channel of group.channels) Object.assign(state.channels.get(channel.slug) || {}, {topics: channel.topics, lastAt: channel.lastAt});
+    renderChannels();
   } catch {}
-  const drafting = !$('topic-form').hidden;
-  state.slug = null;
-  await show();
-  if (drafting && state.slug !== 'moderation') $('topic-form').hidden = false;
+  await shown;
 }
 
 // ---- Navigation: /discuss, /discuss/<channel>, /discuss/<channel>/<topic> ----
 
-async function show() {
+async function show(again = false) {
+  const view = ++views;
   const [, , slug, id] = location.pathname.split('/');
-  if (slug === 'moderation') return showLog();
+  if (slug === 'moderation') return showLog(view);
   $('new-topic').hidden = false;
   $('mod-form').hidden = true;
   $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
@@ -257,25 +276,36 @@ async function show() {
   }
   const topicId = Number(id) || null;
   app.dataset.view = topicId ? 'thread' : 'topics';
-  if (slug !== state.slug) {
-    state.slug = slug;
-    state.topics = [];
-    state.loading = true;
-    state.failed = false;
-    $('channel-name').textContent = channel.name;
-    $('channel-purpose').textContent = channel.purpose;
-    $('topic-form').hidden = true;
-    renderTopics();
+  if (slug !== state.slug || again) {
+    if (slug !== state.slug) {
+      state.slug = slug;
+      state.topics = [];
+      state.loading = true;
+      state.failed = false;
+      $('channel-name').textContent = channel.name;
+      $('channel-purpose').textContent = channel.purpose;
+      $('topic-form').hidden = true;
+      renderTopics();
+    }
+    const read = ++listReads;
+    state.newTopics = [];
     let topics = null;
     try { topics = (await api('channels/' + slug + '/topics')).topics; } catch {}
-    if (state.slug !== slug) return;
-    state.loading = false;
-    state.failed = !topics;
-    state.topics = topics || [];
+    if (read === listReads && state.slug === slug) {
+      state.loading = false;
+      state.failed = !topics;
+      state.topics = state.newTopics.reduce(toTop, topics || []);
+      renderTopics();
+    }
+    // The visitor has moved on. The list may still be theirs, but the rest is not.
+    if (view !== views) return;
   }
   seen[slug] = Date.now();
   store.set('vcu-seen', seen);
+  // Leave the previous topic at once, so its reply box can never post to the next one.
+  if (topicId !== state.topicId) clearThread();
   state.topicId = topicId;
+  state.newReplies = [];
   renderChannels();
   renderTopics();
   if (!topicId) {
@@ -286,10 +316,10 @@ async function show() {
   if ($('thread').hidden) clearThread('Loading topic…');
   try {
     const data = await api('topics/' + topicId);
-    if (state.topicId !== topicId) return;
+    if (view !== views) return;
     renderThread(data.topic, data.replies);
   } catch {
-    if (state.topicId === topicId) clearThread('That topic could not be found.');
+    if (view === views) clearThread('That topic could not be found.');
   }
 }
 function go(path, replace) {
@@ -297,7 +327,7 @@ function go(path, replace) {
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
   return show();
 }
-addEventListener('popstate', show);
+addEventListener('popstate', () => show());
 document.addEventListener('click', event => {
   const a = event.target.closest('a[href^="/discuss"]');
   if (!a || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -309,7 +339,10 @@ $('back-to-topics').addEventListener('click', () => go('/discuss/' + state.slug)
 
 // ---- Posting ----
 
-const who = () => ({author: identity.name.trim(), kind: identity.kind, key: identity.key});
+const who = () => {
+  readIdentity();
+  return {author: identity.name.trim(), kind: identity.kind, key: identity.key};
+};
 function wire(form, send) {
   const error = form.querySelector('.d-error');
   const button = form.querySelector('[type=submit]');
@@ -345,9 +378,13 @@ $('cancel-topic').addEventListener('click', () => { $('topic-form').hidden = tru
 // ---- Identity: a name and an honest label, kept on this device ----
 
 const idForm = $('identity');
-idForm.elements.name.value = identity.name;
-idForm.elements.kind.value = identity.kind;
+function fillIdentity() {
+  idForm.elements.name.value = identity.name;
+  idForm.elements.kind.value = identity.kind;
+}
+fillIdentity();
 idForm.addEventListener('input', () => {
+  readIdentity();
   identity.name = idForm.elements.name.value;
   identity.kind = idForm.elements.kind.value;
   store.set('vcu-identity', identity);
@@ -358,6 +395,7 @@ const keyNote = $('id-key-note');
 const identityKeyFlow = createIdentityKeyFlow({
   lookup: key => api('identity', {key}),
   onSelect: key => {
+    readIdentity();
     identity.key = key;
     store.set('vcu-identity', identity);
     keyField.value = key;
@@ -376,6 +414,13 @@ function showCode() {
   keyField.value = identity.key;
   return identityKeyFlow.show(identity.key);
 }
+addEventListener('storage', event => {
+  if (event.key !== 'vcu-identity' && event.key !== null) return;
+  const before = identity.key;
+  readIdentity();
+  fillIdentity();
+  if (identity.key !== before) showCode();
+});
 // Selecting the key is immediate, so a post does not wait for the display lookup.
 async function useKey(key) {
   if (key.length < 16 || key.length > 200) {
@@ -423,6 +468,7 @@ modForm.addEventListener('submit', async event => {
 // A new topic reaches this page twice when we posted it ourselves: once from our
 // own request and once from the live stream. `counted` makes sure it is counted once.
 const counted = new Set();
+const toTop = (topics, topic) => [topic, ...topics.filter(other => other.id !== topic.id)];
 function addTopic(topic, isNew) {
   const channel = state.channels.get(topic.channel);
   if (channel) {
@@ -430,7 +476,8 @@ function addTopic(topic, isNew) {
     channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
   }
   if (topic.channel === state.slug) {
-    state.topics = [topic, ...state.topics.filter(t => t.id !== topic.id)];
+    state.newTopics.push(topic);
+    state.topics = toTop(state.topics, topic);
     seen[state.slug] = Date.now();
     store.set('vcu-seen', seen);
     renderTopics();
@@ -440,6 +487,8 @@ function addTopic(topic, isNew) {
 function addReply(reply) {
   if (reply.topicId !== state.topicId || state.replyIds.has(reply.id)) return;
   state.replyIds.add(reply.id);
+  state.newReplies.push(reply);
+  if ($('thread').hidden) return;
   const scroller = $('thread-scroll');
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   $('replies').append(replyRow(reply));
@@ -449,8 +498,16 @@ function listen() {
   const live = $('live');
   if (!('EventSource' in window)) { live.textContent = 'Reload for new posts'; return; }
   const source = new EventSource('/api/stream');
-  source.addEventListener('open', () => { live.textContent = 'Live'; live.classList.add('on'); });
-  source.addEventListener('error', () => { live.textContent = 'Reconnecting'; live.classList.remove('on'); });
+  // The stream does not repeat what happened before it opened, so every opening
+  // reads the page's posts again. Some may have been added, hidden or removed.
+  source.addEventListener('open', () => { live.textContent = 'Live'; live.classList.add('on'); refresh(); });
+  source.addEventListener('error', () => {
+    live.textContent = 'Reconnecting';
+    live.classList.remove('on');
+    // The browser retries a dropped stream, but not one the server refused, as during
+    // a restart. The random part keeps open pages from all returning at once.
+    if (source.readyState === EventSource.CLOSED) setTimeout(listen, 5000 + Math.random() * 5000);
+  });
   source.addEventListener('topic', event => addTopic(JSON.parse(event.data), true));
   source.addEventListener('moderation', refresh);
   source.addEventListener('reply', event => {
