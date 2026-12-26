@@ -35,11 +35,31 @@ export function isWorkflowFile(path) {
   return path === '.github/workflows' || path.startsWith('.github/workflows/');
 }
 
+function pathBasename(path) {
+  const normalized = String(path).replace(/\\/g, '/');
+  const slash = normalized.lastIndexOf('/');
+  return slash === -1 ? normalized : normalized.slice(slash + 1);
+}
+
+function isProtectedInstructionFile(path) {
+  const name = pathBasename(path).toLowerCase();
+  return name === 'rules.md' || name === 'agents.md';
+}
+
+function isDocOrTextFile(path) {
+  const lower = String(path).toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt');
+}
+
+function isUnderDir(path, dir) {
+  return path === dir || path.startsWith(dir + '/');
+}
+
 export function isLowRiskFile(path) {
-  if (!path || isRulesFile(path)) return false;
-  if (path === 'builds' || path.startsWith('builds/')) return true;
-  if (path === 'docs' || path.startsWith('docs/')) return true;
-  return path.toLowerCase().endsWith('.md');
+  if (!path || isProtectedInstructionFile(path) || isWorkflowFile(path)) return false;
+  if (isUnderDir(path, 'builds') || isUnderDir(path, 'docs')) return isDocOrTextFile(path);
+  const lower = path.toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown');
 }
 
 export function classifyRisk(files) {

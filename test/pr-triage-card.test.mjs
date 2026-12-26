@@ -13,7 +13,7 @@ const workflow = readFileSync(new URL('../.github/workflows/pr-triage-card.yml',
 test('risk lane treats builds and markdown as low risk, and flags rules.md and workflows', () => {
   assert.equal(classifyRisk(['builds/2026-12-25-vibecodeunited.md']).lane, LOW_RISK_LANE);
   assert.equal(classifyRisk(['README.md', 'CONTRIBUTING.md', 'docs/guide.md']).lane, LOW_RISK_LANE);
-  assert.equal(classifyRisk(['builds/notes.txt', 'AGENTS.md']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['builds/notes.txt', 'docs/log.markdown']).lane, LOW_RISK_LANE);
   assert.deepEqual(classifyRisk(['builds/log.md', 'README.md']).flags, []);
 
   const core = classifyRisk(['server.mjs']);
@@ -50,6 +50,66 @@ test('risk lane treats builds and markdown as low risk, and flags rules.md and w
   }]);
   assert.equal(renamedWorkflow.lane, CORE_LANE);
   assert.deepEqual(renamedWorkflow.flags, ['.github/workflows/']);
+});
+
+test('instruction files, workflow paths, and non-doc files under builds or docs are Core', () => {
+  assert.equal(classifyRisk(['AGENTS.md']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['agents.md']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['docs/AGENTS.md']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['nested/Rules.md']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['RULES.MD']).lane, CORE_LANE);
+
+  const workflowMarkdown = classifyRisk(['.github/workflows/notes.md']);
+  assert.equal(workflowMarkdown.lane, CORE_LANE);
+  assert.deepEqual(workflowMarkdown.flags, ['.github/workflows/']);
+  assert.equal(classifyRisk(['.github/workflows/readme.txt']).lane, CORE_LANE);
+
+  assert.equal(classifyRisk(['builds/run.js']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['builds/setup.sh']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['builds/meta.json']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['docs/app.js']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['docs/install.sh']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['docs/config.json']).lane, CORE_LANE);
+  assert.equal(classifyRisk(['builds/2026-12-25-vibecodeunited.md', 'builds/tool.mjs']).lane, CORE_LANE);
+
+  assert.equal(classifyRisk(['builds/2026-12-25-vibecodeunited.md']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['builds/notes.txt']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['docs/guide.md']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['docs/notes.txt']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['docs/guide.markdown']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['planning/002-slark-response.md']).lane, LOW_RISK_LANE);
+  assert.equal(classifyRisk(['notes.markdown']).lane, LOW_RISK_LANE);
+
+  const renamedAgents = classifyRisk([{
+    filename: 'docs/old-agents.md', previous_filename: 'AGENTS.md', status: 'renamed'
+  }]);
+  assert.equal(renamedAgents.lane, CORE_LANE);
+
+  const renamedToAgents = classifyRisk([{
+    filename: 'AGENTS.md', previous_filename: 'README.md', status: 'renamed'
+  }]);
+  assert.equal(renamedToAgents.lane, CORE_LANE);
+
+  const renamedNestedRules = classifyRisk([{
+    filename: 'docs/archive.md', previous_filename: 'docs/rules.md', status: 'renamed'
+  }]);
+  assert.equal(renamedNestedRules.lane, CORE_LANE);
+
+  const renamedWorkflowMarkdown = classifyRisk([{
+    filename: 'docs/workflow-notes.md', previous_filename: '.github/workflows/notes.md', status: 'renamed'
+  }]);
+  assert.equal(renamedWorkflowMarkdown.lane, CORE_LANE);
+  assert.deepEqual(renamedWorkflowMarkdown.flags, ['.github/workflows/']);
+
+  const renamedBuildScript = classifyRisk([{
+    filename: 'builds/run.sh', previous_filename: 'builds/notes.txt', status: 'renamed'
+  }]);
+  assert.equal(renamedBuildScript.lane, CORE_LANE);
+
+  const renamedDoc = classifyRisk([{
+    filename: 'docs/guide.md', previous_filename: 'docs/old-guide.md', status: 'renamed'
+  }]);
+  assert.equal(renamedDoc.lane, LOW_RISK_LANE);
 });
 
 test('scope counts files and lines, and truncates the list after 15 files', () => {
