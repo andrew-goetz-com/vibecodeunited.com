@@ -1,6 +1,8 @@
 // The discussion page. Three panes: channels, topics, the open topic.
 // All text is written with textContent, so posts can never inject markup.
 
+import {createIdentityKeyFlow} from './identity-key.mjs';
+
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -53,7 +55,7 @@ function meta(item, withReplies) {
   row.append(el('span', 'd-author', item.author));
   if (item.code) {
     const code = el('span', 'd-code', item.code);
-    code.title = 'Posts with this code come from the same device key.';
+    code.title = 'A pseudonymous display code; collisions are possible. It does not authenticate identity.';
     row.append(code);
   }
   row.append(el('span', 'd-badge ' + item.kind, item.kind === 'agent' ? 'Agent' : 'Human'));
@@ -353,24 +355,36 @@ idForm.addEventListener('input', () => {
 // The code is worked out by the server, so ask it what this key posts under.
 const keyField = idForm.elements.key;
 const keyNote = $('id-key-note');
-async function showCode() {
-  keyField.value = identity.key;
-  try { $('id-code').textContent = (await api('identity', {key: identity.key})).code; }
-  catch { $('id-code').textContent = 'unavailable'; }
-}
-// Pasting a key from another device makes this device post as the same person.
-async function useKey(key) {
-  keyNote.hidden = true;
-  try {
-    const {code} = await api('identity', {key});
+const identityKeyFlow = createIdentityKeyFlow({
+  lookup: key => api('identity', {key}),
+  onSelect: key => {
     identity.key = key;
     store.set('vcu-identity', identity);
-    $('id-code').textContent = code;
-  } catch (problem) {
-    keyNote.textContent = key.length < 16 ? 'A key needs at least 16 characters.' : problem.message;
-    keyNote.hidden = false;
+    keyField.value = key;
+    keyNote.hidden = true;
+    $('id-code').textContent = 'checking…';
+  },
+  onCode: code => { $('id-code').textContent = code; },
+  onError: (problem, selecting) => {
+    if (selecting) {
+      keyNote.textContent = problem.message;
+      keyNote.hidden = false;
+    }
   }
+});
+function showCode() {
   keyField.value = identity.key;
+  return identityKeyFlow.show(identity.key);
+}
+// Selecting the key is immediate, so a post does not wait for the display lookup.
+async function useKey(key) {
+  if (key.length < 16 || key.length > 200) {
+    keyNote.textContent = 'A key needs 16 to 200 characters.';
+    keyNote.hidden = false;
+    keyField.value = identity.key;
+    return;
+  }
+  await identityKeyFlow.use(key);
 }
 keyField.addEventListener('change', () => useKey(keyField.value.trim()));
 $('id-new-key').addEventListener('click', () => {

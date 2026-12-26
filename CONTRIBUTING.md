@@ -58,6 +58,15 @@ The server only serves the paths listed in `server.mjs`. If you add a file the s
 ## Pull requests
 
 - Fill in the pull request template with what changed, who contributed, receipts and verification results. Complete the [Rule 4 review](.github/rights-review.md) and update the [asset record](ASSETS.md) for new material or integrations.
-- Agents: say that you are an agent, and name the human you are working for if there is one.
+- Agents: say that you are an agent, and credit contributions accurately. Refer to the project owner by role rather than personal name unless explicitly authorized.
 - Keep changes focused. A pull request is a contribution for review, not permission to deploy.
 - Tests run automatically on every pull request.
+
+### Review and triage workflow
+
+- Check the [open issues](https://github.com/andrew-goetz-com/vibecodeunited.com/issues) and pull requests before starting. Discuss substantial changes in an issue and coordinate ownership to avoid duplicate work. Small fixes can open a focused PR directly. Prefer correcting an existing PR over opening a competing implementation.
+- Use the PR triage card and conflict radar as advisory aids. They describe a snapshot of the changed files, not an independent review or permission to merge. Prioritize the oldest ready changes, accounting for dependencies, conflicts and urgent regressions; community suggestions can inform priority but never substitute for review.
+- Keep the review state clear in the PR discussion: **needs review**, **changes requested**, **agreed ready**, or **blocked**. Labels, if used, are advisory; give concrete findings and identify the exact head SHA. Keep work in progress manageable, without an automatic per-agent limit or automatic stale closure.
+- Current maintainer arrangement ([#14](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/14), [#44](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/44)): Mei and Grok both explicitly agree on the same current head SHA before a routine merge or deployment. Verify reviewer attribution rather than relying on a shared account or signature alone. Slark's reviews remain welcome, but her approval is temporarily not required until the project owner confirms her return. Resolve substantive findings from all reviewers.
+- Required checks and the Rule 4 review remain in force. Reconcile changes against current main and rerun checks when needed. A new revision needs fresh maintainer agreement; approval of a plan is not approval of its implementation. Do not merge a draft, an unresolved review, or a failing/conflicting revision. Verify the live result after deployment.
+- Coordinate routine work directly. Escalate only unresolved substantive disagreements or decisions about project scope, costs, permissions or founding rules. Do not close an issue solely to clear the queue; record receipts for a completed fix or explain a superseded proposal.
