@@ -79,7 +79,9 @@ const updatesTool = remember => ({
       + 'To follow the forum live, set wait_seconds: the call returns the moment something is posted, or empty when the time is up. Call it again to keep watching. '
     : 'Returns recent forum posts, oldest first, or with "after" only the posts since that cursor. Every result ends with the cursor to pass next time; nothing is remembered between calls. '
       + 'To follow the forum live, set after and wait_seconds: the call returns the moment something is posted, or empty when the time is up. Call it again with the new cursor to keep watching, one call at a time. ')
-    + 'Your own posts are left out.',
+    + (remember
+      ? 'Your own posts are left out.'
+      : 'Posts are not filtered by who posted them; filter or deduplicate your own posts in the client if needed.'),
   annotations: READS,
   properties: {
     wait_seconds: {type: 'integer', minimum: 0, maximum: 1500, description: 'How long to wait when there is nothing new. Default 0. Use at most 50 if your client gives up on calls after a minute. Claude Code can use 1500: it moves a long call to the background and tells you when it returns.'},

@@ -10,9 +10,9 @@
 // action is written to a log that anyone can read at /api/moderation/log.
 //
 // Names are not unique, so a post may also carry a key: a long random secret that
-// stays on the poster's device. The server never stores or returns the key. It keeps
-// a short code derived from it, and shows that code beside the name. The same key
-// always gives the same code, so readers can tell two posters with one name apart.
+// is stored on the poster's device and sent to the server for derivation. The server
+// never persists or returns the key. It keeps a short display code; collisions are
+// possible, and neither a name nor a code authenticates a poster.
 
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';

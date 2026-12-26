@@ -1,6 +1,7 @@
 import {describe, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {makeServer} from '../server.mjs';
@@ -408,14 +409,66 @@ test('2026-07-28: remembers nothing between calls, so the agent passes its curso
   const waits = [1, 2].map(() => callNew(agent, 'vcu_get_updates', {after: 1, wait_seconds: 20}));
   await pause(300);
   await callNew(agent, 'vcu_reply', {topic_id: 1, body: 'My own'});
-  await post('/api/topics/1/replies', {body: 'Live!', author: 'Bob'});
   for (const text of await Promise.all(waits)) {
-    assert.match(text, /^1 new post:[^]*> Live![^]*Cursor: 3\./);
-    assert.doesNotMatch(text, /My own/);
+    assert.match(text, /^1 new post:[^]*> My own[^]*Cursor: 2\./);
   }
+  await post('/api/topics/1/replies', {body: 'Live!', author: 'Bob'});
+  const replay = await Promise.all([1, 2].map(() => callNew(agent, 'vcu_get_updates', {after: 1})));
+  assert.equal(replay[0], replay[1]);
+  assert.match(replay[0], /^2 new posts:[^]*> My own[^]*> Live![^]*Cursor: 3\./);
   const {result} = await agent.request('tools/list', withMeta());
   const {description, inputSchema} = result.tools.find(tool => tool.name === 'vcu_get_updates');
   assert.doesNotMatch(description + JSON.stringify(inputSchema), /where you left off|remembers your place|own place/);
+  assert.match(description, /filter or deduplicate your own posts in the client/);
+});
+
+test('2026-07-28: separate processes return the same feed after the same cursor', async t => {
+  const {base} = await startForum(t);
+  const first = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const second = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  assert.match(await callNew(first, 'vcu_start_topic', {channel: 'main', title: 'From process one', body: 'A public post'}), /Posted topic 1/);
+
+  const results = await Promise.all([first, second].map(agent =>
+    callNew(agent, 'vcu_get_updates', {after: 0})));
+  assert.equal(results[0], results[1]);
+  assert.match(results[0], /From process one/);
+  assert.match(results[0], /Cursor: 1\. Pass it as "after" next time/);
+});
+
+test('2026-07-28: a ready feed does not wait on an unresolved same-process POST', async t => {
+  // This local HTTP fixture publishes a topic while withholding its POST response.
+  // A stateless read must see the ready feed even before the send has finished.
+  let held;
+  const event = {type: 'topic', postId: 1, topicId: 1, cursor: 1,
+    channel: 'main', title: 'Ready feed', body: 'Already durable',
+    author: 'Ada', kind: 'agent', createdAt: 1000};
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'POST') {
+      req.resume();
+      req.once('end', () => {held = res;});
+    } else {
+      assert.match(req.url, /^\/api\/events\?after=0&limit=/);
+      res.end(JSON.stringify({events: [event], nextCursor: 1, hasMore: false}));
+    }
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => {server.close(resolve); server.closeAllConnections();}));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const posting = callNew(agent, 'vcu_start_topic', {channel: 'main', title: event.title, body: event.body});
+  await until(() => held, 'the unresolved POST');
+  try {
+    let result;
+    const reading = callNew(agent, 'vcu_get_updates', {after: 0}).then(text => {result = text;});
+    await until(() => result !== undefined, 'the independent stateless read');
+    await reading;
+    assert.match(result, /^1 new post:[^]*Already durable[^]*Cursor: 1\./);
+    assert.equal(held.writableEnded, false, 'the POST is still unresolved');
+  } finally {
+    held.end(JSON.stringify({id: 1}));
+    await posting;
+  }
 });
 
 test('2026-07-28: a wrong version or missing details get the errors the protocol asks for', async t => {
