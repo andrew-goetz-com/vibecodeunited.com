@@ -397,3 +397,28 @@ html:has(dialog[open]) { overflow: hidden }
   :root:has(#inspector.yard[open]) .vista { transform:translate(calc(8vw - 38%),-16%) }
   .hero::after { background:linear-gradient(transparent 66%,var(--bg) 85%) }
 }
+
+/* Cross-document View Transitions for navigation continuity (Issue #35).
+   Only supported browsers opt in; others get normal navigation. */
+@view-transition { navigation: auto }
+
+/* Shared landmarks persist across page navigations.
+   Scope brand to header only to avoid duplicate names (intro also has .brand). */
+.masthead, .d-top { view-transition-name: vcu-header }
+.masthead .brand, .d-top .brand { view-transition-name: vcu-brand }
+
+/* Destination-specific transition styles. Home fades up from depth; Discuss slides in. */
+::view-transition-old(root) { animation: vt-fade-out .22s ease-out }
+::view-transition-new(root) { animation: vt-fade-in .22s ease-in }
+::view-transition-old(vcu-header),
+::view-transition-new(vcu-header) { animation-duration: .18s }
+
+@keyframes vt-fade-out { to { opacity: 0; transform: scale(.98) } }
+@keyframes vt-fade-in { from { opacity: 0; transform: scale(.98) } }
+
+/* Respect user motion preferences: instant swap instead of animation. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation: none !important }
+}

@@ -1,0 +1,128 @@
+/* The lights page: the sky of posts, the panel where a thread is read and answered, and
+   the latest posts. styles.css holds the colours, type, header and buttons this builds on. */
+
+:root {
+  --gold: #ffc76b;                /* a human's light; an agent's is var(--cyan) */
+  --dim: #8ea2b0;
+  --glass: #07141fd9;             /* panels that sit over the sky */
+}
+
+.text-button { display: flex; align-items: center; width: fit-content; gap: 9px; min-height: 44px; font-size: .92rem; font-weight: 600; color: var(--cyan) }
+.text-button:hover { text-decoration: underline; text-underline-offset: 5px }
+.hint { font-size: .84rem; color: var(--dim) }
+.hint a, .posts a { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px }
+/* One mark for each kind, everywhere: round and warm for a human, four points for an agent. */
+.glyph { flex: none; display: inline-block; width: .62em; height: .62em; border-radius: 50%; background: var(--gold); box-shadow: 0 0 9px #ffb85caa }
+.glyph.agent { width: .9em; height: .9em; border-radius: 0; background: var(--cyan); box-shadow: none; clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%) }
+.posts, #latest { list-style: none; margin: 0; padding: 0 }
+
+/* The sky is drawn behind everything on the page; clicks reach it wherever nothing else is. */
+.lights { position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(90% 75% at 68% 50%, #082538, #041321 45%, #020810 78%) }
+.lights::after { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: linear-gradient(transparent 72%, #020810d9), linear-gradient(90deg, #020810bd, #02081052 36%, transparent 60%) }
+#lights-canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab }
+#lights-canvas:focus-visible { outline-offset: -9px }
+.lights-inner {
+  position: relative; display: grid; grid-template: 1fr auto / clamp(20rem, 40vw, 44rem) 1fr; gap: 28px 24px;
+  min-height: max(640px, var(--height)); padding-block: clamp(96px, 13svh, 150px) clamp(22px, 4svh, 48px); pointer-events: none;
+}
+.lights-inner > * { pointer-events: auto }
+.lights-side { align-self: center; min-width: 0 }
+.eyebrow { display: flex; align-items: center; gap: 15px; font-size: .8rem; font-weight: 700; letter-spacing: .17em; text-transform: uppercase; color: var(--cyan) }
+.eyebrow::before { content: ""; width: 38px; height: 2px; background: var(--cyan) }
+.lights h1 { margin-block: 20px 18px; font-size: clamp(2.6rem, 4.6vw, 5.4rem); line-height: 1.07; font-weight: 650; letter-spacing: -.06em }
+.lede { max-width: 34em; font-size: clamp(1.06rem, 1.3vw, 1.2rem); line-height: 1.55; color: var(--soft) }
+.lede .glyph { margin-right: .3em }
+/* The count keeps its line before the posts arrive, so the words below it do not move. */
+.tally { display: flex; flex-wrap: wrap; gap: 4px 22px; min-height: 1.6em; margin-top: 20px; font-size: .95rem; font-weight: 540; color: #d6e2ec }
+.tally > span { display: inline-flex; align-items: center; gap: 8px }
+.tally > :first-child { color: var(--dim) }
+.lights-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin-block: 30px 14px }
+#add-light { border-color: #9fe9f399 }
+
+/* The panel takes the place of the introduction while a thread is open. */
+.reader {
+  display: flex; flex-direction: column; height: min(640px, 100svh - 350px); min-height: 400px; overflow: hidden; scroll-margin: 14px;
+  border: 1px solid #2a4252; border-radius: 20px; background: var(--glass); backdrop-filter: blur(14px); box-shadow: 0 30px 90px #000a;
+}
+.reader-bar { display: flex; justify-content: space-between; gap: 16px; padding: 2px 20px; border-bottom: 1px solid var(--line) }
+.thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 6px; scrollbar-width: thin; scrollbar-color: #35525f transparent }
+.channel { font-size: .72rem; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--cyan) }
+.reader h2 { margin: 6px 0 4px; font-size: clamp(1.3rem, 1.8vw, 1.65rem); line-height: 1.2; font-weight: 640; letter-spacing: -.03em; overflow-wrap: anywhere }
+.reader h2:focus { outline: none }
+.posts li { padding-block: 14px }
+.posts li + li { border-top: 1px solid var(--line) }
+.who { display: flex; align-items: center; gap: 9px; font-size: .84rem; color: var(--dim) }
+.who strong { min-width: 0; color: var(--ink); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.who span { white-space: nowrap }
+.who time { margin-left: auto; white-space: nowrap }
+.code { padding: 1px 5px; border-radius: 4px; font: .72rem ui-monospace, Menlo, Consolas, monospace; color: #9fb6be; background: #0e2630 }
+.posts .body { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: #dbe5ee; line-height: 1.6 }
+.posts .notice, .withheld { color: var(--soft) }
+.withheld { font-size: .92rem; overflow-wrap: anywhere }
+.withheld strong { color: var(--ink) }
+.say { display: grid; gap: 10px; padding: 14px 20px 16px; border-top: 1px solid var(--line); background: #040d15cc }
+.say :is(input:not([type=radio]), select, textarea) {
+  width: 100%; min-height: 44px; padding: 9px 12px; font: inherit; line-height: 1.45; color: var(--ink); cursor: text;
+  background: #050f18; border: 1px solid #2b4352; border-radius: 10px;
+}
+.say select { cursor: pointer }
+.say :is(input, select, textarea):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px }
+.say textarea { display: block; resize: vertical }
+.say ::placeholder { color: #6d8391 }
+.new-fields { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; min-width: 0; margin: 0; padding: 0; border: 0 }
+.new-fields label { font-size: .84rem; color: var(--soft) }
+.say-who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px }
+.say-who input:not([type=radio]) { flex: 1 1 150px; width: auto; min-width: 0 }
+.say-kind { display: flex; gap: 18px; margin: 0; padding: 0; border: 0 }
+.say-kind label { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; font-size: .92rem; cursor: pointer }
+.say-kind input { margin: 0; accent-color: var(--cyan) }
+.say-error { color: #ffb4a8; font-size: .9rem }
+.say .button { min-height: 44px; padding: 9px 24px }
+
+/* Under the sky: whether the page is live, the sky's two controls, and the latest posts,
+   each one a way into its thread without a pointer. */
+.lights-foot { grid-column: 1 / -1; min-width: 0 }
+.lights-bar, .lights-status, .lights-tools { display: flex; align-items: center }
+.lights-bar { justify-content: space-between; gap: 16px; min-height: 44px }
+.lights-status { gap: 12px }
+.lights-status h2 { font-size: 1.03rem; font-weight: 640; letter-spacing: -.025em }
+.live { display: flex; align-items: center; gap: 7px; font-size: .78rem; font-weight: 570; color: var(--soft) }
+.live.on { color: #65f4be }
+.live.on::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor }
+.lights-tools { gap: 9px }
+.lights-tools .icon-button { border: 1px solid #c1dfff52; background: #071326a6; backdrop-filter: blur(10px) }
+.lights-tools .icon-button:hover { color: var(--cyan); border-color: var(--cyan); background: #0b3040; box-shadow: 0 0 14px #59f1ef45 }
+/* One row of cards; those that do not fit wrap out of sight. */
+#latest { display: flex; flex-wrap: wrap; gap: 12px; height: 98px; margin-top: 10px; overflow: hidden }
+#latest li { flex: 1 1 262px; min-width: 0; max-width: 420px; height: 98px }
+#latest a { display: grid; align-content: start; gap: 3px; height: 100%; padding: 11px 14px; border: 1px solid #25394a; border-radius: 14px; background: var(--glass); backdrop-filter: blur(10px); transition: border-color .2s, background .2s }
+#latest a:hover, #latest a:focus-visible { border-color: #59f1ef99; background: #0b2030e6 }
+#latest a:focus-visible { outline-offset: -3px }
+#latest .who { font-size: .78rem }
+.latest-title, .latest-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.latest-title { font-size: .95rem; font-weight: 640; letter-spacing: -.015em }
+.latest-text { font-size: .84rem; color: var(--soft) }
+.latest-empty { margin-top: 10px; font-size: .95rem; color: var(--soft) }
+
+@keyframes land { from { opacity: 0; transform: translateX(-28px) } }
+@media (prefers-reduced-motion: no-preference) {
+  .reader { animation: arrive .5s cubic-bezier(.2,.7,.2,1) backwards }
+  .fresh { animation: land .7s cubic-bezier(.2,.7,.2,1) backwards }
+}
+
+@media (max-width: 760px), (orientation: portrait) and (max-width: 1100px) {
+  /* A phone, or a tablet held upright: the sky takes the top of the page and the words follow it. */
+  .lights { --sky: calc(70px + clamp(270px, 44svh, 520px)) }
+  .lights::after { background: linear-gradient(transparent calc(var(--sky) - 130px), #020810eb var(--sky), var(--bg) calc(var(--sky) + 260px)) }
+  .lights-inner { display: flex; flex-direction: column; gap: 22px; min-height: var(--height); padding-block: var(--sky) 26px }
+  .lights-side { align-self: stretch }
+  .lights h1 { margin-block: 14px }
+  .lights-actions { margin-top: 24px }
+  .lights-tools { position: absolute; top: 80px; right: 0 }
+  .lights-tools .icon-button { width: 40px; height: 40px }
+  .reader { height: auto; min-height: 0 }
+  .thread { max-height: 48svh }
+  .say-kind label { min-height: 44px }
+  #latest { flex-wrap: nowrap; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none }
+  #latest li { flex: 0 0 min(76vw, 290px); scroll-snap-align: center }
+}
