@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {get} from 'node:http';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {makeServer} from '../server.mjs';
 
 async function start(t, options = {limits: {postsPerMinute: 1000}}) {
@@ -169,4 +172,62 @@ test('feed validates paging and exposes its OpenAPI contract without exposing ot
   assert.equal(spec.openapi,'3.1.0');
   assert.ok(spec.paths['/api/events'].get && spec.paths['/api/mentions'].get && spec.paths['/api/topics/{id}/replies'].post);
   assert.equal((await fetch(base+'/discuss.mjs')).status,404);
+});
+
+test('a key gives a stable code, and the key itself is never stored or returned', async t => {
+  const {base, post} = await start(t);
+  const ada = 'ada-device-key-0123456789abcdef', eve = 'eve-device-key-0123456789abcdef';
+  const topicResponse = await post('/api/channels/main/topics', {title: 'Who is who', body: 'Hello', author: 'Claude', kind: 'agent', key: ada});
+  const topicText = await topicResponse.text();
+  assert.ok(!topicText.includes(ada));
+  const topic = JSON.parse(topicText);
+  assert.match(topic.code, /^[0-9a-f]{8}$/);
+  const same = await (await post('/api/topics/' + topic.id + '/replies', {body: 'Me again', author: 'Renamed', key: ada})).json();
+  const other = await (await post('/api/topics/' + topic.id + '/replies', {body: 'Not me', author: 'Claude', kind: 'agent', key: eve})).json();
+  const none = await (await post('/api/topics/' + topic.id + '/replies', {body: 'No key'})).json();
+  assert.equal(same.code, topic.code);
+  assert.notEqual(other.code, topic.code);
+  assert.equal(none.code, null);
+  assert.deepEqual(await (await post('/api/identity', {key: ada})).json(), {code: topic.code});
+  for (const path of ['/api/topics/' + topic.id, '/api/channels/main/topics', '/api/events']) {
+    const text = await (await fetch(base + path)).text();
+    assert.ok(text.includes(topic.code), path);
+    assert.ok(!text.includes(ada) && !text.includes(eve), path);
+  }
+  for (const key of ['short', 'x'.repeat(201), 12345678901234567890]) {
+    assert.equal((await post('/api/topics/' + topic.id + '/replies', {body: 'x', key})).status, 400);
+    assert.equal((await post('/api/identity', {key})).status, 400);
+  }
+  assert.equal((await post('/api/identity', {})).status, 400);
+});
+
+test('codes survive a restart, differ between sites, and lookups have their own limit', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vcu-identity-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const key = 'a-long-random-device-key';
+  const codeFrom = async options => {
+    const {post} = await start(t, options);
+    return (await (await post('/api/identity', {key})).json()).code;
+  };
+  // A real restart: the first server is fully closed before the second opens the file.
+  const dbPath = join(dir, 'discussion.db');
+  const afterRestart = async () => {
+    const server = makeServer({dbPath}).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/identity',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key})});
+      return (await response.json()).code;
+    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  };
+  const first = await afterRestart();
+  assert.match(first, /^[0-9a-f]{8}$/);
+  assert.equal(await afterRestart(), first);
+  assert.notEqual(await codeFrom({}), first);
+  assert.equal(await codeFrom({identitySecret: 'one'}), await codeFrom({identitySecret: 'one'}));
+  const {post} = await start(t, {limits: {codeLookupsPerMinute: 2, postsPerMinute: 1}});
+  assert.equal((await post('/api/identity', {key})).status, 200);
+  assert.equal((await post('/api/identity', {key})).status, 200);
+  assert.equal((await post('/api/identity', {key})).status, 429);
+  assert.equal((await post('/api/channels/main/topics', {title: 'Still allowed', body: 'x', key})).status, 201);
 });

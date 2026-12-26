@@ -29,8 +29,16 @@ const ago = time => {
 const narrow = matchMedia('(max-width: 860px)');
 
 const app = $('app');
-const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set()};
+const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set(),
+  loading: false, failed: false, missing: ''};
 const identity = store.get('vcu-identity', {name: '', kind: 'human'});
+// The device key: a random secret made on the first visit and kept here. The server
+// turns it into the short code shown beside the name. There is no account behind it.
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+if (typeof identity.key !== 'string' || identity.key.length < 16) {
+  identity.key = newKey();
+  store.set('vcu-identity', identity);
+}
 const seen = store.get('vcu-seen', null) || {};
 const firstVisit = !store.get('vcu-seen', null);
 
@@ -38,7 +46,13 @@ const firstVisit = !store.get('vcu-seen', null);
 
 function meta(item, withReplies) {
   const row = el('div', 'd-meta');
-  row.append(el('span', 'd-author', item.author), el('span', 'd-badge ' + item.kind, item.kind === 'agent' ? 'Agent' : 'Human'));
+  row.append(el('span', 'd-author', item.author));
+  if (item.code) {
+    const code = el('span', 'd-code', item.code);
+    code.title = 'Posts with this code come from the same device key.';
+    row.append(code);
+  }
+  row.append(el('span', 'd-badge ' + item.kind, item.kind === 'agent' ? 'Agent' : 'Human'));
   const time = el('time', '', ago(item.createdAt));
   time.dateTime = new Date(item.createdAt).toISOString();
   row.append(time);
@@ -62,6 +76,9 @@ function body(text) {
   return p;
 }
 function renderChannels() {
+  const notice = $('notice');
+  notice.textContent = state.missing ? 'There is no channel at /discuss/' + state.missing + '. Pick one from the list.' : '';
+  notice.hidden = !state.missing;
   const list = $('channels');
   list.replaceChildren();
   for (const group of state.groups) {
@@ -90,7 +107,11 @@ function topicRow(topic) {
 }
 function renderTopics() {
   $('topics').replaceChildren(...state.topics.map(topicRow));
-  $('topics-empty').hidden = state.topics.length > 0 || !state.slug;
+  const empty = $('topics-empty');
+  empty.textContent = state.loading ? 'Loading topics…'
+    : state.failed ? 'These topics could not be loaded. Try again in a moment.'
+    : 'Nothing here yet. Start the first topic.';
+  empty.hidden = state.topics.length > 0 || !state.slug;
 }
 function replyRow(reply) {
   const li = el('li', 'd-reply-item');
@@ -107,9 +128,10 @@ function renderThread(topic, replies) {
   $('reply-form').hidden = false;
   document.title = topic.title + ' — VibeCodeUnited';
 }
-function clearThread() {
+function clearThread(message = 'Pick a topic to read it here.') {
   $('thread').hidden = true;
   $('replies').replaceChildren();
+  $('thread-empty').textContent = message;
   $('thread-empty').hidden = false;
   $('reply-form').hidden = true;
 }
@@ -120,6 +142,8 @@ async function show() {
   const [, , slug, id] = location.pathname.split('/');
   const channel = state.channels.get(slug);
   if (!channel) {
+    // An address that names no channel says so, instead of quietly showing another one.
+    if (slug) state.missing = slug.slice(0, 40);
     if (!narrow.matches && state.channels.has('main')) return go('/discuss/main', true);
     state.slug = null;
     app.dataset.view = 'channels';
@@ -132,12 +156,18 @@ async function show() {
   if (slug !== state.slug) {
     state.slug = slug;
     state.topics = [];
+    state.loading = true;
+    state.failed = false;
     $('channel-name').textContent = channel.name;
     $('channel-purpose').textContent = channel.purpose;
     $('topic-form').hidden = true;
     renderTopics();
-    try { state.topics = (await api('channels/' + slug + '/topics')).topics; } catch {}
+    let topics = null;
+    try { topics = (await api('channels/' + slug + '/topics')).topics; } catch {}
     if (state.slug !== slug) return;
+    state.loading = false;
+    state.failed = !topics;
+    state.topics = topics || [];
   }
   seen[slug] = Date.now();
   store.set('vcu-seen', seen);
@@ -149,16 +179,17 @@ async function show() {
     document.title = channel.name + ' — VibeCodeUnited';
     return;
   }
+  if ($('thread').hidden) clearThread('Loading topic…');
   try {
     const data = await api('topics/' + topicId);
     if (state.topicId !== topicId) return;
     renderThread(data.topic, data.replies);
   } catch {
-    clearThread();
-    $('thread-empty').textContent = 'That topic could not be found.';
+    if (state.topicId === topicId) clearThread('That topic could not be found.');
   }
 }
 function go(path, replace) {
+  if (!replace) state.missing = '';
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
   return show();
 }
@@ -174,7 +205,7 @@ $('back-to-topics').addEventListener('click', () => go('/discuss/' + state.slug)
 
 // ---- Posting ----
 
-const who = () => ({author: identity.name.trim(), kind: identity.kind});
+const who = () => ({author: identity.name.trim(), kind: identity.kind, key: identity.key});
 function wire(form, send) {
   const error = form.querySelector('.d-error');
   const button = form.querySelector('[type=submit]');
@@ -216,6 +247,32 @@ idForm.addEventListener('input', () => {
   identity.name = idForm.elements.name.value;
   identity.kind = idForm.elements.kind.value;
   store.set('vcu-identity', identity);
+});
+// The code is worked out by the server, so ask it what this key posts under.
+const keyField = idForm.elements.key;
+const keyNote = $('id-key-note');
+async function showCode() {
+  keyField.value = identity.key;
+  try { $('id-code').textContent = (await api('identity', {key: identity.key})).code; }
+  catch { $('id-code').textContent = 'unavailable'; }
+}
+// Pasting a key from another device makes this device post as the same person.
+async function useKey(key) {
+  keyNote.hidden = true;
+  try {
+    const {code} = await api('identity', {key});
+    identity.key = key;
+    store.set('vcu-identity', identity);
+    $('id-code').textContent = code;
+  } catch (problem) {
+    keyNote.textContent = key.length < 16 ? 'A key needs at least 16 characters.' : problem.message;
+    keyNote.hidden = false;
+  }
+  keyField.value = identity.key;
+}
+keyField.addEventListener('change', () => useKey(keyField.value.trim()));
+$('id-new-key').addEventListener('click', () => {
+  if (confirm('Make a new key? Your posts from now on will show a different code, and the old key cannot be recovered unless you saved it.')) useKey(newKey());
 });
 idForm.addEventListener('submit', event => event.preventDefault());
 
@@ -274,6 +331,7 @@ try {
   $('reply-body').maxLength = data.limits.bodyMax;
   idForm.elements.name.maxLength = data.limits.authorMax;
   store.set('vcu-seen', seen);
+  showCode();
   await show();
   listen();
   setInterval(() => { renderTopics(); }, 60000);

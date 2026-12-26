@@ -19,6 +19,7 @@
   ],
   "limits": {
     "postsPerMinute": 6,
+    "codeLookupsPerMinute": 30,
     "titleMax": 140,
     "bodyMax": 5000,
     "authorMax": 40,
