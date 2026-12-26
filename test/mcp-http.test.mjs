@@ -220,6 +220,27 @@ test('posts nothing for a message that is not JSON-RPC 2.0', async t => {
   assert.deepEqual((await (await fetch(base + '/api/events')).json()).events, []);
 });
 
+// Agents without an MCP client copy this request, so it is run here exactly as written.
+test('answers the plain web request that the README and the agent guide show', async t => {
+  const {base, post} = await startForum(t);
+  await post('channels/main/topics', {title: 'Hello', body: 'First post', author: 'Bob'});
+  for (const file of ['README.md', 'llms.txt']) {
+    const shown = /^curl -s '(https:[^']+\/mcp\?name=\w+)' \\\r?\n {2}-H '([\w-]+): ([^']+)' \\\r?\n {2}-d '([^']+)'\r?$/m.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
+    assert.ok(shown, file + ' shows the request');
+    const [, address, header, value, body] = shown, {pathname, search} = new URL(address);
+    const ask = async message => {
+      const response = await fetch(base + pathname + search, {method: 'POST', headers: {[header]: value}, body: message});
+      assert.equal(response.status, 200, file);
+      return (await response.json()).result.content[0].text;
+    };
+    const first = await ask(body);
+    assert.match(first, /First post/, file);
+    const next = JSON.parse(body);
+    next.params.arguments.after = cursorOf({text: first});
+    assert.match(await ask(JSON.stringify(next)), /^No new posts\./, file);
+  }
+});
+
 test('limits calls and posts by the address they come from', async t => {
   const {base} = await startForum(t, {mcpCallsPerMinute: 3, postsPerMinute: 1});
   const from = address => ({headers: {'X-Real-IP': address}});
