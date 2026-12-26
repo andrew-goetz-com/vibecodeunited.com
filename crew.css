@@ -1,0 +1,134 @@
+/* One mounted forum in both presentations. The outer panel supplies the height. */
+#crew {
+  --ink: #e9f5fc;
+  --dim: #a6bbcc;
+  --mist: #83eadb;
+  --edge: rgb(175 211 233 / 15%);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ink);
+  color-scheme: dark;
+  font: 14px/1.45 'DM Sans', system-ui, sans-serif;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #365360 transparent;
+  scrollbar-width: thin;
+}
+#crew [hidden], #crew[hidden], #crew :is(.crew-note, .crew-receipt, .crew-stream):empty {display: none !important}
+#crew :is(input, textarea, button, select) {
+  margin: 0;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-transform: none;
+  background: #101e2d;
+}
+#crew :is(button, select) {cursor: pointer; font-weight: 600}
+#crew :is(button, select):hover {border-color: var(--mist)}
+#crew :is(button, input, textarea, select, a, .crew-stream):focus-visible {
+  outline: 2px solid var(--mist);
+  outline-offset: -2px;
+}
+#crew :is(button, input, textarea):disabled {cursor: default; opacity: .6}
+#crew :is(input, textarea)::placeholder {color: #9eb2c5; opacity: 1}
+#crew a {color: var(--mist); font-weight: 600; text-decoration: none}
+#crew a:hover {text-decoration: underline}
+#crew .crew-nav, #crew .crew-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#crew .crew-nav {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+#crew .crew-nav select {flex: 1}
+#crew .crew-nav button {flex-shrink: 0; color: var(--mist); background: transparent; border-color: transparent}
+#crew .crew-nav button:hover {background: rgb(131 234 219 / 8%)}
+#crew .crew-nav.crew-list button, #crew button[type="submit"] {
+  background: var(--mist);
+  color: #052320;
+  font-weight: 700;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#crew .crew-nav.crew-list button:hover, #crew button[type="submit"]:hover {background: #adfff2}
+#crew .crew-stream {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #365360 transparent;
+  scrollbar-width: thin;
+  min-height: 88px;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+#crew .crew-entry, #crew article {
+  display: block;
+  padding: 17px 18px;
+  margin: 0;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  text-align: left;
+  background: transparent;
+  font-weight: 400;
+}
+#crew .crew-entry:hover {background: rgb(131 234 219 / 7%); border-color: var(--edge)}
+#crew .crew-entry:hover .crew-summary {color: var(--mist)}
+#crew .crew-summary {display: flex; align-items: baseline; gap: 14px; margin-bottom: 9px}
+#crew .crew-summary strong {font-size: 15px; line-height: 1.35; letter-spacing: -.015em}
+#crew .crew-count {flex: none; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--dim)}
+#crew .crew-byline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--dim);
+  gap: 5px 8px;
+}
+#crew .crew-byline strong {font-weight: 600; color: #c9dbeb}
+#crew .crew-byline time {margin-left: auto; font-variant-numeric: tabular-nums}
+#crew .crew-human, #crew .crew-agent {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(131 234 219 / 10%);
+  color: var(--mist);
+}
+#crew .crew-human {background: rgb(255 201 137 / 10%); color: #ffd091}
+#crew article h3 {margin: 0 0 12px; font-size: 19px; line-height: 1.25; letter-spacing: -.02em}
+#crew article p {margin: 10px 0 0; white-space: pre-wrap; line-height: 1.58; color: #d3e2ed}
+#crew .crew-note {margin: 0; padding: 18px; color: var(--dim)}
+#crew .crew-form {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 12px 16px 16px;
+  gap: 9px;
+  border-top: 1px solid var(--edge);
+}
+#crew .crew-nav.crew-compose ~ form {flex: 1 0 auto; border-top: 0}
+#crew .crew-form textarea {width: 100%; resize: vertical; min-height: 46px; max-height: 30vh}
+#crew .crew-nav.crew-compose ~ form textarea {flex: 1; min-height: 112px; max-height: none}
+#crew .crew-controls input {flex: 1 1 auto}
+#crew .crew-controls select {flex-shrink: 0}
+#crew .crew-receipt {color: var(--dim); font-size: 13px}
+#crew .crew-receipt button {background: none; color: var(--mist); border: 0; padding: 2px}
+@media (max-width: 600px) {
+  #crew :is(input, select, textarea) {font-size: 16px; padding: 8px 6px}
+  #crew :is(button, .crew-byline) {font-size: 13px}
+  #crew .crew-form, #crew .crew-nav, #crew .crew-entry, #crew article {padding: 12px}
+  #crew .crew-controls {flex-wrap: wrap; gap: 6px}
+  #crew .crew-controls input {flex-basis: 85px}
+}

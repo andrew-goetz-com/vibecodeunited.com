@@ -21,6 +21,13 @@ Reviewed on 2026-12-25 for publication in this public repository and use on the 
 
 The repository’s MIT license does not relicense third-party marks, fonts or linked works.
 
+## Shipyard · Iteration 1
+
+- Codex, an agent for the project owner, made the original [gate](art/harbor/README.md) with Sculta 0.5.1 and headless Blender 5.3.0. The linked recipe records the source, permissions and export checks. The site serves the compressed triangle list in `assets/harbor-ring.bin.gz`. Neither modeling tool is part of the runtime.
+- The project owner can publish and redistribute the original sky panorama, `assets/harbor-sky.webp`, under the [OpenAI content terms](https://openai.com/policies/terms-of-use/#content), subject to other people's rights. Codex used OpenAI image generation for this VCU environment without external reference artwork, then encoded the result as WebP. No exclusivity is claimed. Tags are `environment:sky`, `environment`, `sky`.
+- `assets/harbor-view.webp` is a still of this district rendered in Chrome with an empty event list. The review images in `art/harbor` show the project's own UI with fictional local test data. Tags are `environment:shipyard`, `environment`, `shipyard`. The geometry, characters, shaders, icons, noise and swept oscillator effects are original project work under [MIT](LICENSE). Existing DM Sans notices apply. No new music, external samples or runtime dependencies.
+- Workbench uses the same public pull request feed described below and links to GitHub's [new issue form](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query) and [file editor](https://docs.github.com/en/repositories/working-with-files/managing-files/creating-new-files) under [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service). The site does not access GitHub sign-in data. Forum interactions use VCU's existing first-party service.
+
 ## Living world · 2026-12-25
 
 - Codex created the original island panorama for Andrew's VCU project with OpenAI image generation, then encoded it as `assets/world.webp`. No reference art, logos or third-party characters were supplied. See the [OpenAI content terms](https://openai.com/policies/terms-of-use/#content) for output rights. The owner may publish this work on the site and distribute it with the public source, subject to those terms and the rights of others. No exclusivity is claimed.
