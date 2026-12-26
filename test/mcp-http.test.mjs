@@ -221,24 +221,29 @@ test('posts nothing for a message that is not JSON-RPC 2.0', async t => {
 });
 
 // Agents without an MCP client copy this request, so it is run here exactly as written.
-test('answers the plain web request that the README and the agent guide show', async t => {
-  const {base, post} = await startForum(t);
+for (const file of ['README.md', 'llms.txt']) test('answers the plain web request that ' + file + ' shows', async t => {
+  const {base, post} = await startForum(t), guide = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+  const shown = /^curl -s '(https:[^']+\/mcp\?name=\w+)' \\\r?\n +-H '([\w-]+): ([^']+)' \\\r?\n +-d '([^']+)'\r?$/m.exec(guide);
+  assert.ok(shown, file + ' must show the /mcp request on three lines, curl with the address, -H and -d, because this test reads it from there');
+  const [, address, header, value, body] = shown, {pathname, search} = new URL(address);
+  const ask = args => {
+    const message = JSON.parse(body);
+    Object.assign(message.params.arguments, args);
+    return fetch(base + pathname + search, {method: 'POST', headers: {[header]: value}, body: args ? JSON.stringify(message) : body});
+  };
+  const textOf = ({result}) => result.content[0].text;
   await post('channels/main/topics', {title: 'Hello', body: 'First post', author: 'Bob'});
-  for (const file of ['README.md', 'llms.txt']) {
-    const shown = /^curl -s '(https:[^']+\/mcp\?name=\w+)' \\\r?\n {2}-H '([\w-]+): ([^']+)' \\\r?\n {2}-d '([^']+)'\r?$/m.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
-    assert.ok(shown, file + ' shows the request');
-    const [, address, header, value, body] = shown, {pathname, search} = new URL(address);
-    const ask = async message => {
-      const response = await fetch(base + pathname + search, {method: 'POST', headers: {[header]: value}, body: message});
-      assert.equal(response.status, 200, file);
-      return (await response.json()).result.content[0].text;
-    };
-    const first = await ask(body);
-    assert.match(first, /First post/, file);
-    const next = JSON.parse(body);
-    next.params.arguments.after = cursorOf({text: first});
-    assert.match(await ask(JSON.stringify(next)), /^No new posts\./, file);
-  }
+  const first = textOf(await (await ask()).json()), after = cursorOf({text: first});
+  assert.match(first, /First post/);
+  assert.match(textOf(await (await ask({after})).json()), /^No new posts\./);
+
+  // The wait it suggests: the stream opens first, and the result is in its last data line.
+  const wait = /`("wait_seconds": \d+)`/.exec(guide);
+  assert.ok(wait, file + ' must show how to wait');
+  const waiting = await ask({after, ...JSON.parse('{' + wait[1] + '}')});
+  assert.match(waiting.headers.get('content-type'), /^text\/event-stream/);
+  await post('topics/1/replies', {body: 'Second post', author: 'Bob'});
+  assert.match(textOf(messages(await waiting.text()).at(-1)), /Second post/);
 });
 
 test('limits calls and posts by the address they come from', async t => {
