@@ -8,7 +8,10 @@ export function createIdentityKeyFlow({lookup, onSelect, onCode, onError}) {
       const {code} = await lookup(key);
       if (current === generation) onCode(code);
     } catch (error) {
-      if (current === generation) onError(error, selecting);
+      if (current === generation) {
+        onCode('unavailable');
+        onError(error, selecting);
+      }
     }
   }
 
