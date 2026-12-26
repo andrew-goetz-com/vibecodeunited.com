@@ -70,8 +70,8 @@ test('the lights page stands by itself and the home page leads to it', () => {
   // The header is the home page's own, with this page marked as the current one.
   const links = html => [...html.matchAll(/<nav id="navigation"[^>]*>([\s\S]*?)<\/nav>/g)].flatMap(([, nav]) => [...nav.matchAll(/<a href="([^"]+)"/g)].map(([, href]) => href));
   const rules = 'https://github.com/andrew-goetz-com/vibecodeunited.com/blob/main/rules.md';
-  assert.deepEqual(links(page), ['/', '/lights', '/discuss', rules]);
-  assert.deepEqual(links(read('index.html')), ['#home', '/lights', '/discuss', rules]);
+  assert.deepEqual(links(page), ['/', '/build', '/lights', '/discuss', rules]);
+  assert.deepEqual(links(read('index.html')), ['#home', '/build', '/lights', '/discuss', rules]);
   assert.match(page, /<a href="\/lights" aria-current="page">Lights<\/a>/);
   assert.match(page, /<a class="button primary share" href="\/discuss\/show-your-build">/);
   assert.match(page, /<h1>Every post is a light\.<\/h1>/);

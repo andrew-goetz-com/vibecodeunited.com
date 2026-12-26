@@ -66,7 +66,18 @@ test('index reads direct regular files in the documented public receipt format o
   await mkdir(join(directory,'nested'));
   await writeFile(join(directory,'nested','2026-12-25-nested.md'),receipt('ignored nested'));
   await writeFile(join(root,'outside.md'),receipt('ignored outside'));
-  await symlink(join(root,'outside.md'),join(directory,'2026-12-25-link.md'));
+  const link=join(directory,'2026-12-25-link.md');
+  try {
+    await symlink(join(root,'outside.md'),link);
+  } catch (error) {
+    // Standard Windows accounts may lack permission for file symlinks.
+    // A directory junction still exercises the non-regular entry filter.
+    if (process.platform!=='win32' || error.code!=='EPERM') throw error;
+    const outside=join(root,'outside');
+    await mkdir(outside);
+    await symlink(outside,link,'junction');
+    t.diagnostic('File symlink unavailable, used a Windows junction instead');
+  }
   const logs=await readBuildLogs(pathToFileURL(directory+'/'));
   assert.deepEqual(logs.map(log=>log.filename),[name]);
 });

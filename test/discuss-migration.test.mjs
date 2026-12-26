@@ -49,7 +49,15 @@ test('existing discussion data survives event-feed migration and restart', async
 
 test('device-key migration preserves populated hidden, removed and event history records', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'vcu-identity-migration-'));
-  t.after(() => rm(dir, {recursive:true,force:true}));
+  let server;
+  t.after(async () => {
+    // The server's close event releases the SQLite file lock on Windows.
+    if (server) {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+    await rm(dir, {recursive:true,force:true});
+  });
   const path = join(dir, 'discussion.db');
   const db = new DatabaseSync(path);
   db.exec(`
@@ -78,9 +86,8 @@ test('device-key migration preserves populated hidden, removed and event history
   `);
   db.close();
 
-  const server = makeServer({dbPath: path, limits: {postsPerMinute: 1000}}).listen(0, '127.0.0.1');
+  server = makeServer({dbPath: path, limits: {postsPerMinute: 1000}}).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); });
   const base = 'http://127.0.0.1:' + server.address().port;
   const post = (url, body) => fetch(base + url, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)

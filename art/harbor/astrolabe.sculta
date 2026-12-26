@@ -1,0 +1,51 @@
+# VCU Shipyard, one unit from center to compass tip. XY plane, +Z faces visitors.
+def polar(r, a) = (r*cos(a*pi/180), r*sin(a*pi/180))
+def dark(p) = mat(p,"petrol",color=(.095,.19,.24),metallic=.81)
+def bronze(p) = mat(p,"bronze",color=(.63,.38,.19),metallic=.76)
+def gold(p) = mat(p,"gilt",color=(.96,.71,.38),metallic=.72)
+def ivory(p) = mat(p,"enamel",color=(.94,.87,.72),metallic=.24)
+def mint(p) = mat(p,"tidelight",color=(.09,.96,.95),emissive=(.09,.96,.95))
+def ember(p) = mat(p,"sunlight",color=(1,.73,.28),emissive=(1,.73,.28))
+def rail(a,b,d) = revolve([(a,-d),(b,-d),(b,d),(a,d),(a,-d)],segs=96)
+
+# Cross-section through the oxidized hull. Close the profile to leave the aperture open.
+spine = revolve([(.749,-.047),(.770,-.068),(.836,-.068),(.878,-.029),(.878,.029),(.836,.068),(.770,.068),(.749,.047),(.749,-.047)],segs=96) | dark()
+bore = rail(.727,.738,.036) | mint()
+lip = rail(.738,.749,.051) | gold()
+bezel = rail(.769,.778,.072) | bronze()
+rim = rail(.833,.841,.069) | gold()
+rimlight = rail(.841,.849,.064) | ember()
+
+# A double row of alternating ivory and copper inlays. The tiny gap at each end
+# of a sector reveals the mechanism below.
+def arc(r,a,b,n) = [polar(r,a+(b-a)*i/n) for i in range(n+1)]
+def strip(r,R,a,b,n,h,t) = extrude2d(arc(r,b,a,n)+arc(R,a,b,n),h,t)
+scale = strip(.780,.829,1.95,13.05,3,.068,.082) | bevel(top_rim,.003) | radial(24,r=0) | bronze()
+scaleCap = strip(.785,.817,2.4,12.6,3,.082,.088) | radial(24,r=0) | ivory()
+tick = box(.046,.034,.020,at=(.802,0,.078)) | radial(24,r=0) | dark()
+noon = box(.031,.007,.004,at=(.802,0,.088)) | radial(24,r=0) | mint()
+sun = strip(.793,.806,4.0,11,3,.088,.091) | radial(24,r=0) | dark()
+spark = strip(.797,.802,4.1,10.9,3,.091,.093) | radial(24,r=0) | ember()
+
+# Outriggers. Bare space between the curved brass rail and the rotating hull
+# is part of the silhouette. Hinged pale shields protect the leading edges.
+anchor = extrude2d([(.827,-.057),(.900,-.039),(.939,0),(.900,.039),(.827,.057)],-.049,.049) | radial(12,r=0) | dark()
+railway = strip(.896,.908,2.3,27.7,7,-.012,.012) | radial(12,r=0) | gold()
+railshine = strip(.886,.891,2.7,27.3,7,-.008,.008) | radial(12,r=0) | mint()
+crown = extrude2d([polar(.863,3.7),polar(.922,1.6),polar(.953,4.1),polar(.938,8.2),polar(.922,12.5),polar(.901,9),polar(.861,6.4)],-.037,.041) | radial(12,r=0) | bronze()
+shell = extrude2d([polar(.88,4),polar(.930,2.8),polar(.944,4.1),polar(.922,11.4),polar(.889,7)],.041,.054) | bevel(top_rim,.004) | radial(12,r=0) | ivory()
+feather = extrude2d([polar(.861,23.5),polar(.922,17.9),polar(.946,24),polar(.929,28.6),polar(.866,26.4)],-.026,.032) | radial(12,r=0) | dark()
+inset = extrude2d([polar(.883,23.6),polar(.918,19),polar(.932,24),polar(.918,27),polar(.899,26)],.032,.044) | bevel(top_rim,.003) | radial(12,r=0) | gold()
+arrow = extrude2d([polar(.895,23.8),polar(.914,20.5),polar(.919,24.5),polar(.915,25)],.044,.047) | radial(12,r=0) | mint()
+
+# Astronomical pinions mark each hour. Four long compass diamonds run past the rim.
+housing = extrude2d([(.822,-.022),(.895,-.055),(.959,0),(.895,.055),(.822,.022)],.049,.082) | bevel(top_rim,.005) | radial(12,r=0) | bronze()
+seat = cyl(.041,.008,segs=12,at=(.889,0,.086)) | radial(12,r=0) | gold()
+socket = cyl(.034,.007,segs=12,at=(.889,0,.0935)) | radial(12,r=0) | dark()
+star = extrude2d([(.856,0),(.882,-.007),(.889,-.030),(.896,-.007),(.922,0),(.896,.007),(.889,.030),(.882,.007)],.097,.105) | radial(12,r=0) | ember()
+compass = extrude2d([(.74,0),(.865,-.041),(.904,-.041),(1,0),(.904,.041),(.865,.041)],.105,.121) | bevel(top_rim,.003) | radial(4,r=0) | gold()
+compassSeat = extrude2d([(.761,0),(.873,-.034),(.901,-.034),(.984,0),(.901,.034),(.873,.034)],.121,.128) | radial(4,r=0) | dark()
+compassStar = extrude2d([(.772,0),(.874,-.008),(.889,-.031),(.904,-.008),(.970,0),(.904,.008),(.889,.031),(.874,.008)],.128,.135) | bevel(top_rim,.001) | radial(4,r=0) | mint()
+
+assert section_loops(spine,0) == 2
+assert size_x(compass) == 2
