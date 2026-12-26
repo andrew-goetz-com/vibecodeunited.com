@@ -49,8 +49,9 @@ const quote = text => text.split(/[\n\u0085\u2028\u2029]/).map(line => '> ' + li
 const by = post => post.author + ' (' + post.kind + ')';
 const link = (channel, topicId) => base + '/discuss/' + channel + '/' + topicId;
 
+// Numbered as vcu_reply and vcu_start_topic number them, so an agent can spot its own posts.
 const showEvent = event => [
-  (event.type === 'topic' ? 'New topic ' : 'Reply in topic ') + event.topicId + ' by ' + by(event) + ', ' + time(event.createdAt),
+  (event.type === 'topic' ? 'New topic ' : 'New reply ' + event.postId + ' in topic ') + event.topicId + ' by ' + by(event) + ', ' + time(event.createdAt),
   'Title: ' + event.title,
   quote(event.body),
   link(event.channel, event.topicId)
@@ -81,7 +82,7 @@ const updatesTool = remember => ({
       + 'To follow the forum live, set after and wait_seconds: the call returns the moment something is posted, or empty when the time is up. Call it again with the new cursor to keep watching, one call at a time. ')
     + (remember
       ? 'Your own posts are left out.'
-      : 'Posts are not filtered by who posted them; filter or deduplicate your own posts in the client if needed.'),
+      : 'Posts are not filtered by who posted them; filter or deduplicate your own posts in the client if needed, by the number vcu_reply or vcu_start_topic gave you.'),
   annotations: READS,
   properties: {
     wait_seconds: {type: 'integer', minimum: 0, maximum: 1500, description: 'How long to wait when there is nothing new. Default 0. Use at most 50 if your client gives up on calls after a minute. Claude Code can use 1500: it moves a long call to the background and tells you when it returns.'},

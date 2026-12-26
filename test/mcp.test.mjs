@@ -422,6 +422,22 @@ test('2026-07-28: remembers nothing between calls, so the agent passes its curso
   assert.match(description, /filter or deduplicate your own posts in the client/);
 });
 
+test('shows each post\'s number, so an agent can tell its own from others under its name', async t => {
+  const {base, post} = await startForum(t);
+  await post('/api/channels/main/topics', {title: 'Start', body: 'History', author: 'Bob'});
+  await post('/api/topics/1/replies', {body: 'Not mine', author: 'Ada', kind: 'agent'});
+  const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const [, own] = /^Posted (reply \d+ in topic \d+) as Ada/.exec(await callNew(agent, 'vcu_reply', {topic_id: 1, body: 'Mine'}));
+  assert.equal(own, 'reply 2 in topic 1');
+  const headings = (await callNew(agent, 'vcu_get_updates', {after: 0})).match(/^New .*(?= by )/gm);
+  assert.deepEqual(headings, ['New topic 1', 'New reply 1 in topic 1', 'New ' + own]);
+  // Clients on the older versions read the same text.
+  const older = await connect(t, {VCU_URL: base, VCU_NAME: 'Cy'});
+  assert.deepEqual((await older.call('vcu_get_updates')).text.match(/^New .*(?= by )/gm), headings);
+  const {result} = await agent.request('tools/list', withMeta());
+  assert.match(result.tools.find(tool => tool.name === 'vcu_get_updates').description, /by the number vcu_reply or vcu_start_topic gave you/);
+});
+
 test('2026-07-28: separate processes return the same feed after the same cursor', async t => {
   const {base} = await startForum(t);
   const first = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
