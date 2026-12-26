@@ -369,7 +369,7 @@ const identityKeyFlow = createIdentityKeyFlow({
     if (selecting) {
       keyNote.textContent = problem.message;
       keyNote.hidden = false;
-    } else $('id-code').textContent = 'unavailable';
+    }
   }
 });
 function showCode() {

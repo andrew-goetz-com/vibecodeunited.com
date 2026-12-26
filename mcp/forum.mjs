@@ -112,7 +112,8 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
     const query = filter === 'mentions' ? '/api/mentions?name=' + encodeURIComponent(name) + '&' : '/api/events?';
     for (;;) {
       const page = await request(query + 'after=' + cursor + '&limit=' + PAGE[filter], {signal});
-      await Promise.allSettled(sending);
+      // Only legacy own-post filtering needs the IDs of in-flight sends.
+      if (excludeOwn) await Promise.allSettled(sending);
       const posts = page.events.filter(post => !excludeOwn || !mine.has(post.type + ':' + post.postId));
       const kept = fit(posts, maxCharacters);
       if (kept.length < posts.length) return {posts: kept, cursor: kept.at(-1).cursor, more: true};
