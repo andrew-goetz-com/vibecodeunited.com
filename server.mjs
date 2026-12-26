@@ -57,6 +57,8 @@ function prefersMarkdown(accept = '') {
 export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
+  const readFileStat = options.stat || stat;
+  const openReadStream = options.createReadStream || createReadStream;
   const server = createServer(async (req, res) => {
     if (req.url.split('?')[0] === '/api/project-feed') {
       const ok = req.method === 'GET';
@@ -89,7 +91,9 @@ export function makeServer(options = {}) {
     if (guide) asset = ['llms.txt', 'text/markdown; charset=utf-8'];
     try {
       const file = new URL(asset[0], import.meta.url);
-      const {size} = await stat(file);
+      const {size} = await readFileStat(file);
+      // The client may have disconnected while the file stat was pending.
+      if (res.destroyed || req.aborted) return;
       const headers = {'Content-Type': asset[1], 'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': 'bytes'};
       if (path.startsWith('/assets/')) headers['Cache-Control'] = 'public, max-age=3600';
@@ -111,7 +115,23 @@ export function makeServer(options = {}) {
       headers['Content-Length'] = end - start + 1;
       res.writeHead(status, headers);
       if (head) return res.end();
-      createReadStream(file, {start, end}).pipe(res);
+      const stream = openReadStream(file, {start, end});
+      const destroyStream = () => {
+        if (!stream.destroyed) stream.destroy();
+      };
+      const disconnect = () => destroyStream();
+      const streamError = () => {
+        destroyStream();
+        if (!res.destroyed) res.destroy();
+      };
+      req.once('aborted', disconnect);
+      res.once('close', disconnect);
+      stream.once('error', streamError);
+      stream.once('close', () => {
+        req.removeListener('aborted', disconnect);
+        res.removeListener('close', disconnect);
+      });
+      stream.pipe(res);
     } catch {
       if (!res.headersSent) send(500, 'text/plain; charset=utf-8', 'Page unavailable');
       else res.destroy();
