@@ -47,6 +47,22 @@ function validateRole(role) {
   }
 }
 
+// Synthetic fixture IDs are stable opaque labels, not authenticated identities.
+function validateReviewerId(reviewerId) {
+  if (typeof reviewerId !== 'string' || !/^synthetic-reviewer-[a-z0-9-]+$/.test(reviewerId)) {
+    throw new TypeError('reviewerId must use the synthetic-reviewer- prefix.');
+  }
+}
+
+function validateDecision(decision) {
+  if (!plainObject(decision) || !['approve', 'reject'].includes(decision.action)) {
+    throw new TypeError('action must be approve or reject.');
+  }
+  validateRole(decision.role);
+  validateReviewerId(decision.reviewerId);
+  return {action: decision.action, role: decision.role, reviewerId: decision.reviewerId};
+}
+
 function freezeRecord(status, metadata, policy, decisions) {
   return Object.freeze({
     status,
@@ -60,7 +76,31 @@ export function createPendingImageModeration(metadata, policy) {
   return freezeRecord('pending', validateMetadata(metadata), validatePolicy(policy), []);
 }
 
-export function recordImageModerationDecision(record, {action, role} = {}) {
+// Verify the chronological history, including records rehydrated from JSON.
+// The first threshold reached is terminal; no subsequent votes may exist.
+function tally(decisions, policy) {
+  const reviewers = new Map();
+  let approvals = 0;
+  let rejections = 0;
+  let status = 'pending';
+  for (const decision of decisions) {
+    if (reviewers.has(decision.reviewerId)) {
+      throw new Error('record contains duplicate reviewer votes.');
+    }
+    if (status !== 'pending') {
+      throw new Error('record contains decisions after a terminal threshold.');
+    }
+    reviewers.set(decision.reviewerId, decision);
+    if (decision.action === 'approve') approvals++;
+    else rejections++;
+    status = approvals >= policy.requiredApprovals ? 'approved'
+      : rejections >= policy.requiredRejections ? 'rejected'
+        : 'pending';
+  }
+  return {status, reviewers};
+}
+
+export function recordImageModerationDecision(record, vote = {}) {
   if (!plainObject(record)
     || !['pending', 'approved', 'rejected'].includes(record.status)
     || !Array.isArray(record.decisions)) {
@@ -68,23 +108,24 @@ export function recordImageModerationDecision(record, {action, role} = {}) {
   }
   const metadata = validateMetadata(record.metadata);
   const policy = validatePolicy(record.policy);
-  if (record.status !== 'pending') throw new Error('Only pending records can receive decisions.');
-  if (!['approve', 'reject'].includes(action)) throw new TypeError('action must be approve or reject.');
-  validateRole(role);
+  const decision = validateDecision(vote);
+  const decisions = Array.from(record.decisions, validateDecision);
+  const history = tally(decisions, policy);
+  if (history.status !== record.status) {
+    throw new Error('record status does not match its decision history.');
+  }
 
-  const decisions = record.decisions.map(decision => {
-    if (!plainObject(decision) || !['approve', 'reject'].includes(decision.action)) {
-      throw new TypeError('record contains an invalid decision.');
+  const previous = history.reviewers.get(decision.reviewerId);
+  if (previous) {
+    // A repeated action is an idempotent replay, even after the final vote.
+    // Keep the original role label; changing labels cannot earn another vote.
+    if (previous.action !== decision.action) {
+      throw new Error('Conflicting decision from the same reviewer.');
     }
-    validateRole(decision.role);
-    return {action: decision.action, role: decision.role};
-  });
-  const nextDecisions = [...decisions, {action, role}];
-  const approvals = nextDecisions.filter(decision => decision.action === 'approve').length;
-  const rejections = nextDecisions.filter(decision => decision.action === 'reject').length;
-  const status = approvals >= policy.requiredApprovals ? 'approved'
-    : rejections >= policy.requiredRejections ? 'rejected'
-      : 'pending';
+    return freezeRecord(history.status, metadata, policy, decisions);
+  }
+  if (history.status !== 'pending') throw new Error('Only pending records can receive decisions.');
 
-  return freezeRecord(status, metadata, policy, nextDecisions);
+  const nextDecisions = [...decisions, decision];
+  return freezeRecord(tally(nextDecisions, policy).status, metadata, policy, nextDecisions);
 }
