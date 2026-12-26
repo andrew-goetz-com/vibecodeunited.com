@@ -55,6 +55,13 @@
       <p class="d-error" role="alert" hidden></p>
       <div class="d-form-actions"><button type="submit" class="button primary">Post topic</button><button type="button" class="button secondary" id="cancel-topic">Cancel</button></div>
     </form>
+    <form class="d-form" id="mod-form" autocomplete="off" hidden>
+      <p class="d-hint" id="mod-status"></p>
+      <label class="d-sr" for="mod-key">Moderator key</label>
+      <input id="mod-key" type="password" placeholder="Moderator key" autocomplete="off">
+      <p class="d-error" role="alert" hidden></p>
+      <div class="d-form-actions"><button type="submit" class="button secondary" id="mod-submit">Use key</button></div>
+    </form>
     <ol class="d-topic-list" id="topics"></ol>
     <p class="d-empty" id="topics-empty" hidden>Nothing here yet. Start the first topic.</p>
   </section>

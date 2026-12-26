@@ -18,12 +18,12 @@ function expandMenu(open) {
   menu.querySelector('path').setAttribute('d', open ? 'M5 5l14 14M5 19L19 5' : 'M3 8h18M3 16h18');
 }
 function mobileNav() {
-  menu.hidden = !matchMedia('(max-width: 760px)').matches;
+  menu.hidden = !matchMedia('(max-width: 960px)').matches;
   expandMenu(false);
 }
 $('.nav').classList.add('enhanced');
 mobileNav();
-matchMedia('(max-width: 760px)').addEventListener('change', mobileNav);
+matchMedia('(max-width: 960px)').addEventListener('change', mobileNav);
 menu.addEventListener('click', () => expandMenu(menu.getAttribute('aria-expanded') !== 'true'));
 document.addEventListener('click', event => {
   if (!menu.contains(event.target)) expandMenu(false);
@@ -33,26 +33,6 @@ document.addEventListener('keydown', event => {
     expandMenu(false);
     menu.focus();
   }
-});
-
-const copy = $('#copy-template');
-copy.hidden = false;
-let resetCopy;
-copy.addEventListener('click', async () => {
-  const template = $('#template');
-  const label = copy.querySelector('span');
-  try {
-    await navigator.clipboard.writeText(template.textContent);
-    label.textContent = 'Template copied';
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents(template);
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    label.textContent = 'Text selected for copying';
-  }
-  clearTimeout(resetCopy);
-  resetCopy = setTimeout(() => { label.textContent = 'Copy template'; }, 3000);
 });
 
 // Rasterize in CSS units, capping the backing buffer on high-density screens.
@@ -77,63 +57,6 @@ function glow(ctx, x, y, radius, color) {
   ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
-// A finite, silent fly-in on page load. No motion loop when the shot settles.
-function reveal() {
-  const canvas = $('#embers');
-  const {ctx, resize} = surface(canvas);
-  const {w, h} = resize();
-  if (motion.matches || scrollY > h || location.hash) return;
-  const start = performance.now();
-  const imageW = Math.max(w, h * 2), imageH = imageW / 2;
-  const [ax, ay] = getComputedStyle($('.landscape')).objectPosition.split(' ').map(n => parseFloat(n) / 100);
-  const project = (x, y) => [(w - imageW) * ax + x * imageW, (h - imageH) * ay + y * imageH];
-  const [cx, cy] = project(.77, .46);
-  const corners = [[.692,.717],[.696,.249],[.848,.188],[.85,.72]].map(([x,y]) => project(x,y));
-  const motes = Array.from({length: Math.min(470, w * .38)}, () => ({
-    x: (Math.random() - .5) * w * 1.4,
-    y: (Math.random() - .5) * h,
-    z: Math.random() * .98 + .04,
-    size: Math.random() * 1.45 + .28
-  }));
-  function draw(now) {
-    const t = (now - start) / 1000;
-    ctx.clearRect(0, 0, w, h);
-    if (t > 4.6 || motion.matches || scrollY > h) return;
-    // Follow the three illuminated edges in the artwork, including portrait crops.
-    if (t < 2) {
-      const pos = 3 * ease(.05, 1.68, t);
-      const i = Math.min(2, Math.floor(pos));
-      const [x, y] = corners[i].map((v,j) => v + (corners[i+1][j] - v) * (pos - i));
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = ease(0,.35,t) * ease(2,1.4,t);
-      glow(ctx, x, y, h * .23, '#2cd6ff99');
-      glow(ctx, x, y, h * .056, '#e7fffffc');
-      ctx.translate(x, y);
-      ctx.scale(1, .018);
-      glow(ctx, 0, 0, w * .23, '#b5ffff9c');
-      ctx.restore();
-    }
-    const speed = Math.exp(-2.25 * t);
-    const brightness = ease(0, .48, t) * ease(4.6, 2, t);
-    ctx.strokeStyle = '#adfbff';
-    ctx.lineCap = 'round';
-    for (const p of motes) {
-      const z = p.z + .8 * speed;
-      const x = p.x / z, y = (p.y - 4 * t) / z;
-      const streak = .065 * speed;
-      ctx.globalAlpha = brightness * (.18 + .42 * p.size) * clamp(z * 3);
-      ctx.lineWidth = p.size;
-      ctx.beginPath();
-      ctx.moveTo(cx + x, cy + y);
-      ctx.lineTo(cx + x * (1 + streak), cy + y * (1 + streak) - 1.3);
-      ctx.stroke();
-    }
-    requestAnimationFrame(draw);
-  }
-  requestAnimationFrame(draw);
-}
-
 // One gesture starts a real-time cinematic; subtle parallax responds to the visitor.
 const film = $('#film');
 const watch = $('#watch');
@@ -141,7 +64,6 @@ const mute = $('#volume');
 const invitation = $('#invitation');
 const enter = $('#enter');
 const skip = $('#close-film');
-const player = $('.anthem');
 const listen = $('#listen');
 const volume = $('#song-volume');
 const meter = $('#meter');
@@ -155,7 +77,6 @@ let w, h, stars, scene;
 let phase = 'site', idleSince = 0, lastFrame = 0, started = 0, opening = 0, travel = 0, elapsed = 0;
 let frame, reactiveFrame, originalFocus;
 let look = [0,0], targetLook = [0,0];
-let heroVisible = true;
 
 function setFrame() {
   ({w, h} = resize());
@@ -184,17 +105,20 @@ function updatePlayer() {
   toggleIcon(listen, active ? 'Pause Through the Threshold' : 'Play Through the Threshold', active ? 'pause' : 'play');
   toggleIcon(volume, anthem.muted ? 'Unmute anthem' : 'Mute anthem', anthem.muted ? 'mute' : 'sound');
   toggleIcon(mute, anthem.muted ? 'Unmute sound' : 'Mute sound', anthem.muted ? 'mute' : 'sound');
-  meter.hidden = !audible || motion.matches;
+  meter.hidden = !audible || motion.matches || root.classList.contains('paused');
   $('.wave').toggleAttribute('hidden', !meter.hidden);
-  player.classList.toggle('docked', active && !heroVisible);
   cancelAnimationFrame(reactiveFrame);
-  if (audible && !motion.matches && !document.hidden && heroVisible) {
+  if (audible && !motion.matches && !document.hidden) {
     reactiveFrame = requestAnimationFrame(react);
   } else {
     hero.style.removeProperty('--resonance');
   }
 }
 function react() {
+  if (root.classList.contains('paused')) {
+    hero.style.removeProperty('--resonance');
+    return;
+  }
   const energy = anthem.sample(bands);
   hero.style.setProperty('--resonance', Math.min(1, .08 + energy * 1.2));
   spectrum.clearRect(0,0,284,72);
@@ -208,6 +132,9 @@ function react() {
 }
 
 anthem.onChange(updatePlayer);
+if ('MutationObserver' in window) {
+  new MutationObserver(updatePlayer).observe(root, {attributes:true, attributeFilter:['class']});
+}
 listen.addEventListener('click', () => {
   if (!anthem.playing) anthem.setMuted(false);
   anthem.toggle();
@@ -218,12 +145,6 @@ mute.addEventListener('click', () => {
   anthem.setMuted(muted);
   if (!muted && !anthem.playing && phase === 'journey') void anthem.play();
 });
-if ('IntersectionObserver' in window) {
-  new IntersectionObserver(([entry]) => {
-    heroVisible = entry.isIntersecting;
-    updatePlayer();
-  }, {threshold: 0}).observe(hero);
-}
 
 function drawSpace(t, background, energy) {
   const speed = ease(5.35, 8.45, t);
@@ -344,7 +265,9 @@ function render(now) {
   glow(ctx,x,y,Math.max(40,h*.18),'#24b8dc20');
   if (phase === 'journey') {
     const crossing = ease(12.2,INTRO_SECONDS,t);
-    // Dissolve into the same teal landscape, rather than cutting to a player.
+    // Match the end frame to the same view behind the dialog.
+    film.style.setProperty('--cross', ease(12.45, INTRO_SECONDS - .08, t));
+    film.style.setProperty('--approach', 1 + .64 * (1 - crossing));
     if (crossing > 0) {
       ctx.globalAlpha = crossing*.46;
       glow(ctx,w*.5,h*.5,Math.max(w,h)*1.2,'#aefeff');
@@ -380,8 +303,10 @@ function startFrames() {
   }
 }
 function showOpening(fromButton) {
+  root.classList.remove('landed');
   originalFocus = fromButton ? watch : null;
   if (anthem.playing) anthem.stop();
+  film.style.removeProperty('--cross');
   phase = 'invite';
   opening = travel = elapsed = 0;
   look = targetLook = [0,0];
@@ -423,11 +348,10 @@ function finish(complete) {
   if (!complete || anthem.muted) anthem.stop();
   try { sessionStorage.setItem('vcu-seen', '1'); } catch {}
   film.close();
-  watch.lastChild.textContent = ' Explore the portal';
+  root.classList.toggle('landed', Boolean(complete && !motion.matches));
   updatePlayer();
   if (originalFocus) originalFocus.focus({preventScroll:true});
   else $('#main').focus({preventScroll:true});
-  reveal();
 }
 function lookAt(event) {
   if (!film.open || motion.matches) return;
@@ -465,5 +389,5 @@ updatePlayer();
 if (root.classList.contains('awaiting') && !watch.hidden) {
   try { showOpening(false); }
   catch { finish(false); }
-} else reveal();
+}
 root.classList.remove('awaiting');

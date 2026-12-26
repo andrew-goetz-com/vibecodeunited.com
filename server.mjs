@@ -4,6 +4,9 @@ import {stat} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {createDiscussion} from './discuss.mjs';
+import {createProjectFeed} from './project-feed.mjs';
+
+const publicFeed = createProjectFeed();
 
 // Explicit routes only: nothing else in the repository is served.
 const assets = new Map([
@@ -15,6 +18,10 @@ const assets = new Map([
   ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
   ['/discuss.js', ['discuss.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/world.js', ['world.js', 'text/javascript; charset=utf-8']],
+  ['/sky.js', ['sky.js', 'text/javascript; charset=utf-8']],
+  ['/soundscape.js', ['soundscape.js', 'text/javascript; charset=utf-8']],
+  ['/assets/world.webp', ['assets/world.webp', 'image/webp']],
   ['/portal.js', ['portal.js', 'text/javascript; charset=utf-8']],
   ['/anthem.js', ['anthem.js', 'text/javascript; charset=utf-8']],
   ['/assets/door.webp', ['assets/door.webp', 'image/webp']],
@@ -28,8 +35,16 @@ const assets = new Map([
 ]);
 
 export function makeServer(options = {}) {
+  const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
   const server = createServer(async (req, res) => {
+    if (req.url.split('?')[0] === '/api/project-feed') {
+      const ok = req.method === 'GET';
+      const body = JSON.stringify(ok ? await projectFeed() : {error:'GET only'});
+      res.writeHead(ok ? 200 : 405, {'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Allow':'GET'});
+      return res.end(body);
+    }
     // The discussion API takes POST as well as GET, so it is routed before the static rules.
     if (req.url.startsWith('/api/')) return discussion.handle(req, res, req.url.split('?')[0]);
     const head = req.method === 'HEAD';
@@ -83,6 +98,7 @@ export function makeServer(options = {}) {
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const port = Number(process.env.PORT || 3000);
+  // MODERATORS lists who may hide or remove posts; see discuss.mjs.
   // Posts are kept in this file. On Railway, point DATABASE_PATH at a mounted volume so they survive deploys.
-  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db'}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
+  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db', moderators: process.env.MODERATORS}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
 }

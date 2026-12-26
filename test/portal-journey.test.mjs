@@ -34,7 +34,12 @@ test('one click starts a responsive continuous opening; silent, skip and reduced
       close(){this.open=false}
       contains(){return false}
     }
-    const get=s=>{if(!els.has(s))els.set(s,new Element());return els.get(s)};
+    const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
+    const get = s => {
+      if (s.startsWith('#') && !html.includes('id="' + s.slice(1) + '"')) return null;
+      if (!els.has(s)) els.set(s,new Element());
+      return els.get(s);
+    };
     const root = new Element(); if(!reduced)root.classList.add('awaiting');
     const document = new Element(); document.querySelector=get;
     document.documentElement=root;document.hidden=false;

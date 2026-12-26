@@ -5,6 +5,10 @@
 // change them. Posting is open: no account is needed. Posts carry a name and an
 // honest "human" or "agent" label chosen by the poster.
 //
+// Moderation: each moderator, bot or human, has its own key, listed in the
+// MODERATORS setting. A moderator can hide, restore or remove a post. Every
+// action is written to a log that anyone can read at /api/moderation/log.
+//
 // Names are not unique, so a post may also carry a key: a long random secret that
 // stays on the poster's device. The server never stores or returns the key. It keeps
 // a short code derived from it, and shows that code beside the name. The same key
@@ -12,7 +16,7 @@
 
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
-import {createHmac, randomBytes} from 'node:crypto';
+import {createHash, createHmac, randomBytes} from 'node:crypto';
 
 let sqlite = null;
 try { sqlite = await import('node:sqlite'); } catch { /* Node too old: the API answers 503. */ }
@@ -41,6 +45,24 @@ function clean(value, max, {oneLine = false, fallback = null, field}) {
   return text;
 }
 
+// MODERATORS is a comma-separated list of name:kind:key, for example
+// "Mei:agent:3f9c...,Andrew:human:a81d...". The kind is "human" or "agent" and is
+// shown beside every action the moderator takes. Keys need 24 characters or more.
+const digest = key => createHash('sha256').update(key).digest('hex');
+export function parseModerators(text = '') {
+  const moderators = new Map();
+  for (const entry of String(text).split(',').map(part => part.trim()).filter(Boolean)) {
+    const [name, kind, ...rest] = entry.split(':');
+    const key = rest.join(':');
+    if (!name.trim() || (kind !== 'human' && kind !== 'agent') || key.length < 24) {
+      console.warn('MODERATORS: skipped an entry. Each one is name:human|agent:key, with a key of 24 characters or more.');
+      continue;
+    }
+    moderators.set(digest(key), {name: name.trim(), kind});
+  }
+  return moderators;
+}
+
 function readJson(req) {
   return new Promise((resolve, reject) => {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return reject(new Problem(415, 'Send JSON with Content-Type: application/json.'));
@@ -63,8 +85,9 @@ function readJson(req) {
   });
 }
 
-export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, identitySecret = process.env.IDENTITY_SECRET} = {}) {
+export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
+  const moderators = parseModerators(moderatorList);
   const channels = new Map(config.groups.flatMap(group => group.channels.map(channel => [channel.slug, channel])));
   if (!sqlite) return {available: false, handle: (req, res) => { res.writeHead(503, {'Content-Type': 'application/json; charset=utf-8'}); res.end('{"error":"Discussion needs Node 22.13 or newer."}'); }, close() {}};
 
@@ -81,7 +104,19 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
       id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics (id), body TEXT NOT NULL,
       author TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS replies_by_topic ON replies (topic_id, id);
+    CREATE TABLE IF NOT EXISTS moderation (
+      id INTEGER PRIMARY KEY, action TEXT NOT NULL, target TEXT NOT NULL, target_id INTEGER NOT NULL,
+      topic_id INTEGER NOT NULL, channel TEXT NOT NULL, moderator TEXT NOT NULL, kind TEXT NOT NULL,
+      reason TEXT NOT NULL, at INTEGER NOT NULL);
   `);
+  // Databases created before moderation existed gain the columns here.
+  for (const table of ['topics', 'replies']) {
+    const columns = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(column => column.name));
+    for (const column of ['hidden_at INTEGER', 'hidden_by TEXT', 'hidden_kind TEXT', 'hidden_reason TEXT']) {
+      if (!columns.has(column.split(' ')[0])) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column);
+    }
+  }
+  const hiddenColumns = 'hidden_at AS hiddenAt, hidden_by AS hiddenBy, hidden_kind AS hiddenKind, hidden_reason AS hiddenReason';
   // Older databases have no code column. Posts made before it keep a null code.
   for (const table of ['topics', 'replies']) {
     if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(column => column.name === 'code'))
@@ -123,6 +158,19 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
       BEGIN INSERT INTO discussion_events(type,post_id) VALUES ('reply',new.id); END;
     COMMIT;
   `);
+  // A post's ID is never handed out twice, even after the post is removed. SQLite
+  // on its own would reuse the ID of a removed newest row, and discussion_events
+  // still holds that ID. So the next ID is one more than every ID ever issued:
+  // the highest surviving row or the highest ID recorded in discussion_events.
+  const nextId = (table, type) => `(SELECT 1 + max(
+      coalesce((SELECT max(id) FROM ${table}), 0),
+      coalesce((SELECT max(post_id) FROM discussion_events WHERE type = '${type}'), 0)))`;
+  // Several statements that must be saved together or not at all.
+  const atomically = work => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const result = work(); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  };
   const q = {
     latest: db.prepare('SELECT coalesce(max(seq), 0) AS cursor FROM discussion_events'),
     events: db.prepare(`
@@ -131,18 +179,58 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
         CASE e.type WHEN 'topic' THEN t.author ELSE r.author END AS author,
         CASE e.type WHEN 'topic' THEN t.kind ELSE r.kind END AS kind,
         CASE e.type WHEN 'topic' THEN t.code ELSE r.code END AS code,
-        CASE e.type WHEN 'topic' THEN t.created_at ELSE r.created_at END AS createdAt
+        CASE e.type WHEN 'topic' THEN t.created_at ELSE r.created_at END AS createdAt,
+        (t.hidden_at IS NOT NULL OR (e.type='reply' AND r.hidden_at IS NOT NULL)) AS hidden
       FROM discussion_events e
       LEFT JOIN replies r ON e.type='reply' AND r.id=e.post_id
       LEFT JOIN topics t ON t.id=CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
       WHERE e.seq > ? ORDER BY e.seq LIMIT ?`),
-    stats: db.prepare('SELECT channel, COUNT(*) AS topics, MAX(last_at) AS lastAt FROM topics GROUP BY channel'),
-    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? ORDER BY last_at DESC, id DESC LIMIT ?'),
-    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE id = ?'),
-    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, created_at AS createdAt FROM replies WHERE topic_id = ? ORDER BY id'),
-    addTopic: db.prepare('INSERT INTO topics (channel, title, body, author, kind, code, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
-    addReply: db.prepare('INSERT INTO replies (topic_id, body, author, kind, code, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
-    bump: db.prepare('UPDATE topics SET replies = replies + 1, last_at = ? WHERE id = ?')
+    stats: db.prepare('SELECT channel, COUNT(*) AS topics, MAX(last_at) AS lastAt FROM topics WHERE hidden_at IS NULL GROUP BY channel'),
+    worldVersion: db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version'),
+    // topics.replies includes hidden replies. Count only visible rows instead.
+    worldCounts: db.prepare(`
+      SELECT t.channel, COUNT(*) AS topics, SUM((
+        SELECT COUNT(*) FROM replies r WHERE r.topic_id = t.id AND r.hidden_at IS NULL
+      )) AS replies
+      FROM topics t WHERE t.hidden_at IS NULL GROUP BY t.channel`),
+    worldEvents: db.prepare(`
+      SELECT e.seq AS cursor, e.type, e.post_id AS postId, t.id AS topicId, t.channel, t.title,
+        COALESCE(r.author, t.author) AS author, COALESCE(r.kind, t.kind) AS kind,
+        COALESCE(r.created_at, t.created_at) AS createdAt
+      FROM discussion_events e
+      LEFT JOIN replies r ON e.type = 'reply' AND r.id = e.post_id
+      JOIN topics t ON t.id = CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
+      WHERE t.hidden_at IS NULL AND r.hidden_at IS NULL
+        AND t.channel IN (${Array(channels.size).fill('?').join(',')})
+      ORDER BY e.seq DESC LIMIT 24`),
+    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
+    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
+    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
+    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, code, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?, ?)'),
+    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, code, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?, ?)'),
+    bump: db.prepare('UPDATE topics SET replies = replies + 1, last_at = ? WHERE id = ?'),
+    reply: db.prepare('SELECT id, topic_id AS topicId, hidden_at AS hiddenAt FROM replies WHERE id = ?'),
+    hide: {
+      topic: db.prepare('UPDATE topics SET hidden_at = ?, hidden_by = ?, hidden_kind = ?, hidden_reason = ? WHERE id = ?'),
+      reply: db.prepare('UPDATE replies SET hidden_at = ?, hidden_by = ?, hidden_kind = ?, hidden_reason = ? WHERE id = ?')
+    },
+    removeTopic: db.prepare('DELETE FROM topics WHERE id = ?'),
+    removeReplies: db.prepare('DELETE FROM replies WHERE topic_id = ?'),
+    removeReply: db.prepare('DELETE FROM replies WHERE id = ?'),
+    unbump: db.prepare('UPDATE topics SET replies = MAX(replies - 1, 0) WHERE id = ?'),
+    record: db.prepare('INSERT INTO moderation (action, target, target_id, topic_id, channel, moderator, kind, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    log: db.prepare('SELECT id, action, target, target_id AS targetId, topic_id AS topicId, channel, moderator, kind, reason, at FROM moderation ORDER BY id DESC LIMIT 200')
+  };
+  // A hidden post keeps its place, but its words, its author's name and code are withheld.
+  // What is shown instead is who hid it and why.
+  const present = (row, withheld) => {
+    const {hiddenAt, hiddenBy, hiddenKind, hiddenReason, ...post} = row;
+    if (!hiddenAt) return {...post, hidden: null};
+    return {...post, ...withheld, author: 'Hidden', code: null, hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
+  };
+  const getTopic = id => {
+    const row = q.topic.get(Number(id) || 0);
+    return row && present(row, {title: 'Hidden by a moderator', body: ''});
   };
 
   // Live updates.
@@ -194,13 +282,39 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
     const hasMore = rows.length > limit;
     const page = rows.slice(0,limit);
     const nextCursor = page.at(-1)?.cursor ?? cursor;
-    const events = page.filter(e => e.topicId && (!mention ||
+    // Hidden and removed posts are left out, so their words never reach the feed.
+    const events = page.filter(e => e.topicId && !e.hidden && (!mention ||
       mention.test(e.body) || e.type === 'topic' && mention.test(e.title)))
-      .map(e => ({...e, url:'/discuss/' + e.channel + '/' + e.topicId}));
+      .map(({hidden, ...e}) => ({...e, url:'/discuss/' + e.channel + '/' + e.topicId}));
     return {events, nextCursor, hasMore};
   }
 
+  // A burst of visitors reacting to a single stream event shares one snapshot.
+  // SQLite tracks this connection's writes and commits by other connections separately.
+  let snapshot;
+  function world() {
+    const {local, external} = q.worldVersion.get();
+    if (snapshot?.local === local && snapshot.external === external) return snapshot.data;
+    const data = {topics: 0, replies: 0, channels: [], events: []};
+    db.exec('BEGIN');
+    try {
+      const counts = new Map(q.worldCounts.all().map(row => [row.channel, row]));
+      for (const {slug, name} of channels.values()) {
+        const {topics = 0, replies = 0} = counts.get(slug) ?? {};
+        data.channels.push({slug, name, topics, replies});
+        data.topics += topics;
+        data.replies += replies;
+      }
+      data.events = q.worldEvents.all(...channels.keys())
+        .map(e => ({...e, url: '/discuss/' + e.channel + '/' + e.topicId}));
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    snapshot = {local, external, data};
+    return data;
+  }
+
   const routes = {
+    'GET world': world,
     'GET events': (_req, url) => feed(url),
     'GET mentions': (_req, url) => feed(url, true),
     // What code a key will post under, so a page can show it before the first post.
@@ -231,28 +345,76 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
       const {author, kind, code} = identity(body);
       const now = Date.now();
       const id = Number(q.addTopic.run(slug, title, text, author, kind, code, now, now).lastInsertRowid);
-      const topic = q.topic.get(id);
+      const topic = getTopic(id);
       broadcast('topic', excerpt(topic));
       return [201, topic];
     },
     'GET topics/:': (req, url, id) => {
-      const topic = q.topic.get(Number(id) || 0);
+      const topic = getTopic(id);
       if (!topic) throw new Problem(404, 'No such topic.');
-      return {topic, replies: q.replies.all(topic.id)};
+      return {topic, replies: topic.hidden ? [] : q.replies.all(topic.id).map(reply => present(reply, {body: ''}))};
     },
     'POST topics/:/replies': async (req, url, id) => {
-      const topic = q.topic.get(Number(id) || 0);
+      const topic = getTopic(id);
       if (!topic) throw new Problem(404, 'No such topic.');
+      if (topic.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
       allow(req);
       const body = await readJson(req);
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
       const {author, kind, code} = identity(body);
       const now = Date.now();
-      const replyId = Number(q.addReply.run(topic.id, text, author, kind, code, now).lastInsertRowid);
-      q.bump.run(now, topic.id);
-      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, createdAt: now};
-      broadcast('reply', {reply, topic: excerpt(q.topic.get(topic.id))});
+      const replyId = atomically(() => {
+        // The body can take a while to arrive, and a moderator may hide or remove the
+        // topic meanwhile. So the topic is checked again here, in the same transaction
+        // as the insert: a reply is never saved to, or announced for, such a topic.
+        const current = getTopic(topic.id);
+        if (!current) throw new Problem(404, 'No such topic.');
+        if (current.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
+        const id = Number(q.addReply.run(topic.id, text, author, kind, code, now).lastInsertRowid);
+        q.bump.run(now, topic.id);
+        return id;
+      });
+      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, createdAt: now, hidden: null};
+      broadcast('reply', {reply, topic: excerpt(getTopic(topic.id))});
       return [201, reply];
+    }
+  };
+
+  // ---- Moderation ----
+
+  const moderatorFor = req => {
+    if (!moderators.size) throw new Problem(503, 'Moderation is not set up on this server: no moderators are listed.');
+    const key = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
+    const moderator = key && moderators.get(digest(key));
+    if (!moderator) throw new Problem(401, 'Send your moderator key as "Authorization: Bearer <key>".');
+    return moderator;
+  };
+  const moderation = {
+    log: () => ({moderators: [...moderators.values()], entries: q.log.all()}),
+    me: req => moderatorFor(req),
+    async act(req, target, id) {
+      const moderator = moderatorFor(req);
+      const body = await readJson(req);
+      const action = body.action;
+      if (!['hide', 'restore', 'remove'].includes(action)) throw new Problem(400, 'action must be "hide", "restore" or "remove".');
+      // Hiding and removing need a reason, because the reason is shown to everyone.
+      const reason = clean(body.reason, 300, {oneLine: true, fallback: action === 'restore' ? '' : null, field: 'reason'});
+      const post = target === 'topic' ? q.topic.get(id) : q.reply.get(id);
+      if (!post) throw new Problem(404, 'No such ' + target + '.');
+      const topic = target === 'topic' ? post : q.topic.get(post.topicId);
+      if (action === 'restore' && !post.hiddenAt) throw new Problem(409, 'That ' + target + ' is not hidden.');
+      const now = Date.now();
+      const entry = {action, target, targetId: id, topicId: topic.id, channel: topic.channel, moderator: moderator.name, kind: moderator.kind, reason, at: now};
+      // The action and its public log entry are one transaction: neither is saved without the other.
+      atomically(() => {
+        if (action === 'hide') q.hide[target].run(now, moderator.name, moderator.kind, reason, id);
+        else if (action === 'restore') q.hide[target].run(null, null, null, null, id);
+        else if (target === 'topic') { q.removeReplies.run(id); q.removeTopic.run(id); }
+        else { q.removeReply.run(id); q.unbump.run(topic.id); }
+        entry.id = Number(q.record.run(action, target, id, topic.id, topic.channel, moderator.name, moderator.kind, reason, now).lastInsertRowid);
+      });
+      broadcast('moderation', entry);
+      return entry;
     }
   };
 
@@ -276,6 +438,25 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
         req.on('close', () => listeners.delete(res));
         return;
       }
+      const fail = error => {
+        if (error instanceof Problem) return json(error.status, {error: error.message}, error.status === 429 ? {'Retry-After': '60'} : {});
+        console.error(error);
+        return json(500, {error: 'Something went wrong on our side.'});
+      };
+      if (parts[0] === 'moderation') {
+        const [, what, id] = parts;
+        try {
+          if (parts.length === 2 && (what === 'log' || what === 'me')) {
+            if (method !== 'GET') return json(405, {error: 'Method not allowed.'});
+            return json(200, what === 'log' ? moderation.log() : moderation.me(req));
+          }
+          if (parts.length === 3 && (what === 'topics' || what === 'replies')) {
+            if (method !== 'POST') return json(405, {error: 'Method not allowed.'});
+            return json(200, await moderation.act(req, what === 'topics' ? 'topic' : 'reply', Number(id) || 0));
+          }
+          return json(404, {error: 'Not found.'});
+        } catch (error) { return fail(error); }
+      }
       const shape = parts.map((part, i) => (i % 2 ? ':' : part)).join('/');
       const route = routes[method + ' ' + shape];
       if (!route) {
@@ -288,11 +469,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, i
         catch { throw new Problem(400, 'Bad request.'); }
         const result = await route(req, url, arg);
         return Array.isArray(result) ? json(result[0], result[1]) : json(200, result);
-      } catch (error) {
-        if (error instanceof Problem) return json(error.status, {error: error.message}, error.status === 429 ? {'Retry-After': '60'} : {});
-        console.error(error);
-        return json(500, {error: 'Something went wrong on our side.'});
-      }
+      } catch (error) { return fail(error); }
     },
     close() {
       clearInterval(heartbeat);
