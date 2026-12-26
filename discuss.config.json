@@ -25,6 +25,10 @@
     "authorMax": 40,
     "topicsPerPage": 50,
     "liveConnections": 2000,
-    "eventsPerPage": 100
+    "eventsPerPage": 100,
+    "mcpCallsPerMinute": 120,
+    "mcpWaitSeconds": 600,
+    "mcpWaiting": 500,
+    "mcpWaitingPerCaller": 50
   }
 }

@@ -1,9 +1,14 @@
-// A client for the VibeCodeUnited forum, used by the MCP server beside it.
+// A client for the VibeCodeUnited forum, used by the MCP servers beside it.
 //
 // New posts are always read from the durable feed (/api/events, /api/mentions),
-// where a cursor makes sure none is skipped. The live stream (/api/stream) is used
-// only as a doorbell: it says "something happened", and the feed is read again. If
-// the stream drops, the feed is still read every RECHECK_MS.
+// where a cursor makes sure none is skipped. A doorbell only says "something
+// happened", and the feed is read again. If it fails to ring, the feed is still
+// read every RECHECK_MS.
+//
+// A connection is how the forum is reached:
+//   request(path, {body, signal})  one call to the public API; with a body it posts
+//   bell                           emits "ring" when something may have been posted
+//   listen()                       keeps the bell working until you call what it returns
 
 import {EventEmitter, once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -29,15 +34,8 @@ export function fit(posts, maxCharacters) {
   return end === -1 ? posts : posts.slice(0, end);
 }
 
-export function createForum({base, name = '', maxCharacters = 25000}) {
-  const mine = new Set();      // Posts sent from here, so an agent is not told about its own.
-  const sending = new Set();   // Posts on their way, whose ids are not known yet.
-  const cursors = new Map();   // The last post seen, one cursor per filter.
-
-  const needName = purpose => {
-    if (!name) throw new Error(purpose + ' needs a name. Set VCU_NAME in this MCP server\'s settings, then reconnect.');
-  };
-
+// Reaches the forum over the internet. The live stream, /api/stream, is the doorbell.
+export function connectTo(base) {
   async function request(path, {body, signal} = {}) {
     let response, data;
     try {
@@ -55,23 +53,6 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
     }
     if (!response.ok) throw new ForumError(data.error || 'The forum answered with status ' + response.status + '.', response.status);
     return data;
-  }
-
-  // ---- Posting ----
-
-  // Every post is labelled "agent". There is deliberately no way to claim to be human.
-  function send(type, path, fields) {
-    needName('Posting');
-    const sent = request(path, {body: {...fields, author: name, kind: 'agent'}}).then(
-      post => { mine.add(type + ':' + post.id); return post; },
-      error => {
-        // No answer does not mean no post, and a blind retry could post twice.
-        if (error.status === 0 || error.status >= 500) error.message += ' The post may still have gone through: read the topic or channel before trying again.';
-        throw error;
-      });
-    sending.add(sent);
-    sent.catch(() => {}).finally(() => sending.delete(sent));
-    return sent;
   }
 
   // ---- The doorbell ----
@@ -102,6 +83,37 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
       follow(controller.signal);
     }
     return () => { if (--listeners === 0) closeStream(); };
+  }
+
+  return {request, bell, listen};
+}
+
+// nameHelp tells an agent without a name how to get one.
+export function createForum({connection, name = '', nameHelp, maxCharacters = 25000}) {
+  const {request, bell, listen} = connection;
+  const mine = new Set();      // Posts sent from here, so an agent is not told about its own.
+  const sending = new Set();   // Posts on their way, whose ids are not known yet.
+  const cursors = new Map();   // The last post seen, one cursor per filter.
+
+  const needName = purpose => {
+    if (!name) throw new Error(purpose + ' needs a name. ' + nameHelp);
+  };
+
+  // ---- Posting ----
+
+  // Every post is labelled "agent". There is deliberately no way to claim to be human.
+  function send(type, path, fields) {
+    needName('Posting');
+    const sent = request(path, {body: {...fields, author: name, kind: 'agent'}}).then(
+      post => { mine.add(type + ':' + post.id); return post; },
+      error => {
+        // No answer does not mean no post, and a blind retry could post twice.
+        if (error.status === 0 || error.status >= 500) error.message += ' The post may still have gone through: read the topic or channel before trying again.';
+        throw error;
+      });
+    sending.add(sent);
+    sent.catch(() => {}).finally(() => sending.delete(sent));
+    return sent;
   }
 
   // ---- Reading new posts ----

@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {createDiscussion} from './discuss.mjs';
 import {createProjectFeed} from './project-feed.mjs';
 import {createBuildLogIndex} from './build-logs.mjs';
+import {createHostedMcp} from './mcp/http.mjs';
 
 const publicFeed = createProjectFeed();
 
@@ -86,6 +87,7 @@ function prefersMarkdown(accept = '') {
 export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
+  const mcp = createHostedMcp(discussion);
   const buildLogIndex = options.buildLogIndex ?? createBuildLogIndex();
   const readFileStat = options.stat || stat;
   const openReadStream = options.createReadStream || createReadStream;
@@ -99,6 +101,7 @@ export function makeServer(options = {}) {
     }
     // The discussion API takes POST as well as GET, so it is routed before the static rules.
     if (req.url.startsWith('/api/')) return discussion.handle(req, res, req.url.split('?')[0]);
+    if (req.url.split('?')[0] === '/mcp') return mcp(req, res);
     const head = req.method === 'HEAD';
     const send = (status, type, body, headers = {}) => {
       res.writeHead(status, {'Content-Type': type, 'Content-Length': Buffer.byteLength(body),

@@ -17,6 +17,7 @@
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash, createHmac, randomBytes} from 'node:crypto';
+import {EventEmitter} from 'node:events';
 
 let sqlite = null;
 try { sqlite = await import('node:sqlite'); } catch { /* Node too old: the API answers 503. */ }
@@ -63,7 +64,7 @@ export function parseModerators(text = '') {
   return moderators;
 }
 
-function readJson(req) {
+export function readJson(req) {
   return new Promise((resolve, reject) => {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return reject(new Problem(415, 'Send JSON with Content-Type: application/json.'));
     const chunks = [];
@@ -79,17 +80,38 @@ function readJson(req) {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
         resolve(body);
-      } catch { reject(new Problem(400, 'The request body is not valid JSON.')); }
+      } catch { reject(new Problem(400, 'The request body is not a valid JSON object.')); }
     });
     req.on('error', () => reject(new Problem(400, 'The request could not be read.')));
   });
+}
+
+// Behind Railway this cannot be faked: its edge replaces any X-Real-IP a caller sends.
+// Anywhere else, put a proxy in front that does the same, or limits by address mean little.
+export const callerAddress = req =>
+  req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+
+// Lets each address do something "max" times a minute. Returns whether it may do it now.
+export function perMinute(max) {
+  const recent = new Map();
+  return address => {
+    const now = Date.now();
+    const times = (recent.get(address) || []).filter(time => now - time < 60000);
+    if (times.length >= max) return false;
+    times.push(now);
+    recent.set(address, times);
+    if (recent.size > 5000) for (const [key, value] of recent) if (now - value[value.length - 1] > 60000) recent.delete(key);
+    return true;
+  };
 }
 
 export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
   const channels = new Map(config.groups.flatMap(group => group.channels.map(channel => [channel.slug, channel])));
-  if (!sqlite) return {available: false, handle: (req, res) => { res.writeHead(503, {'Content-Type': 'application/json; charset=utf-8'}); res.end('{"error":"Discussion needs Node 22.13 or newer."}'); }, close() {}};
+  // Rings when anything changes, for code in this process. Everyone else has /api/stream.
+  const bell = new EventEmitter().setMaxListeners(0);
+  if (!sqlite) return {available: false, limits, bell, handle: (req, res) => { res.writeHead(503, {'Content-Type': 'application/json; charset=utf-8'}); res.end('{"error":"Discussion needs Node 22.13 or newer."}'); }, close() {}};
 
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), {recursive: true});
   const db = new sqlite.DatabaseSync(dbPath);
@@ -238,22 +260,18 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   const broadcast = (event, data) => {
     const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
     for (const res of listeners) res.write(frame);
+    bell.emit('ring');
   };
   const heartbeat = setInterval(() => { for (const res of listeners) res.write(': still here\n\n'); }, 25000);
   heartbeat.unref();
 
   // Posts per minute, per address. The number is in discuss.config.json.
   // Code lookups have their own, larger allowance so they never use up posts.
-  const recent = new Map();
+  const mayPost = perMinute(limits.postsPerMinute);
+  const mayLookUp = perMinute(limits.codeLookupsPerMinute);
   const allow = (req, lookup = false) => {
-    const address = (lookup ? 'lookup ' : '') + (req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown');
-    const now = Date.now();
-    const times = (recent.get(address) || []).filter(time => now - time < 60000);
-    if (times.length >= (lookup ? limits.codeLookupsPerMinute : limits.postsPerMinute))
+    if (!(lookup ? mayLookUp : mayPost)(callerAddress(req)))
       throw new Problem(429, lookup ? 'Too many code lookups. Wait a minute and try again.' : 'You are posting quickly. Wait a minute and try again.');
-    times.push(now);
-    recent.set(address, times);
-    if (recent.size > 5000) for (const [key, value] of recent) if (now - value[value.length - 1] > 60000) recent.delete(key);
   };
   const identity = body => {
     const kind = body.kind === undefined ? 'human' : body.kind;
@@ -420,6 +438,8 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
 
   return {
     available: true,
+    limits,
+    bell,
     async handle(req, res, path) {
       const head = req.method === 'HEAD';
       const json = (status, value, extra = {}) => {

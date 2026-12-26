@@ -127,7 +127,7 @@ test('the guide for agents agrees with the rules, the limits, the API and the MC
   // The tools and settings it names are the MCP server's own.
   const server = read('mcp/server.mjs');
   const tools = [...guide.matchAll(/`(vcu_\w+)`/g)].map(([, name]) => name);
-  assert.deepEqual(tools.sort(), [...server.matchAll(/name: '(vcu_\w+)'/g)].map(([, name]) => name).sort());
+  assert.deepEqual(tools.sort(), [...read('mcp/tools.mjs').matchAll(/name: '(vcu_\w+)'/g)].map(([, name]) => name).sort());
   assert.ok(guide.includes('`mcp/server.mjs`') && guide.includes('`VCU_NAME`') && server.includes('process.env.VCU_NAME'));
   assert.match(read('README.md'), /^### MCP server$/m);
 });
