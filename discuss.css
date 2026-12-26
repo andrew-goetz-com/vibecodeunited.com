@@ -1,4 +1,6 @@
 /* The discussion page. Uses the colours and buttons from styles.css. */
+/* This page's own names for three of the site's colours. */
+.d{--accent:var(--cyan);--muted:var(--soft);--surface:#0c1822}
 html,body.d{height:100%}
 body.d{display:flex;flex-direction:column;overflow:hidden}
 .d-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
