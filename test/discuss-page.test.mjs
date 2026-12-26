@@ -55,7 +55,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   const server = {topics: new Map([[1, topic(1)], [2, topic(2)], [9, topic(9, {channel: 'lab'})]]), replies: []};
   const visible = slug => [...server.topics.values()].filter(row => row.channel === slug && !row.hidden);
   const channel = (slug, name) => ({slug, name, purpose: 'Talk', topics: visible(slug).length, lastAt: Math.max(0, ...visible(slug).map(row => row.lastAt))});
-  const held = new Map(), posts = [], streams = [], timers = [];
+  const held = new Map(), posts = [], streams = [], timers = [], requests = [];
   const answer = (route, body) => {
     if (body && route !== 'identity') {
       posts.push({route, body});
@@ -90,6 +90,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
     FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.data[name]; } },
     fetch: async (url, {body} = {}) => {
       const route = url.replace('/api/', '');
+      requests.push(route);
       const data = structuredClone(answer(route, body && JSON.parse(body)));
       if (held.has(route)) { const wait = held.get(route); held.delete(route); await wait; }
       return {ok: true, json: async () => data};
@@ -97,7 +98,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   };
   const page = await runInNewContext('(async () => {\n' + source + '\nreturn {go, state};\n})()', sandbox);
   await settle();
-  return {...page, get, server, posts, streams, timers, window, location,
+  return {...page, get, server, posts, streams, timers, requests, window, location,
     count: slug => get('channels').children.find(node => node.href === '/discuss/' + slug).children[1].textContent,
     thread: () => get('thread').textContent + ' ' + get('replies').textContent,
     saved: () => JSON.parse(stored.get('vcu-identity')),
@@ -263,29 +264,30 @@ for (const way of ['a link', 'the Back button']) {
   });
 }
 
-test('a topic is counted once, whether or not the counts being read include it', async () => {
+test('counts are exact when topics arrive around a read, even in the same millisecond', async () => {
   const page = await boot('/discuss/main');
+  // Every topic here has the time of the newest one already counted.
+  const add = id => { const row = topic(id, {createdAt: 2, lastAt: 2}); page.server.topics.set(id, row); return row; };
   assert.equal(page.count('main'), '2');
 
   const older = page.hold('channels');
   page.streams[0].open();
-  await page.streams[0].say('topic', topic(20));
-  assert.equal(page.count('main'), '3');
-  page.server.topics.set(20, topic(20));
+  await page.streams[0].say('topic', add(20));
   await older();
-  assert.equal(page.count('main'), '3', 'the counts were read before the topic');
+  assert.equal(page.count('main'), '3', 'the first answer was written before the topic');
 
-  page.server.topics.set(21, topic(21));
+  const row = add(21);
   const newer = page.hold('channels');
   page.streams[0].open();
-  await page.streams[0].say('topic', topic(21));
+  await page.streams[0].say('topic', row);
   await newer();
-  assert.equal(page.count('main'), '4', 'the counts were read after the topic');
+  assert.equal(page.count('main'), '4', 'the first answer was written after the topic');
 
-  page.server.topics.set(22, topic(22));
+  const late = add(22);
   page.streams[0].open();
   await settle();
-  await page.streams[0].say('topic', topic(22));
+  await page.streams[0].say('topic', late);
+  await settle();
   assert.equal(page.count('main'), '5', 'the live event came after the counts that include it');
   assert.equal(page.count('lab'), '1');
 });
@@ -295,11 +297,20 @@ test('older counts cannot replace newer ones', async () => {
   const release = page.hold('channels');
   page.streams[0].open();
   page.server.topics.get(2).hidden = hidden;
-  await page.streams[0].say('moderation', {});
-  await settle();
-  assert.equal(page.count('main'), '1');
+  page.streams[0].say('moderation', {});
   await release();
   assert.equal(page.count('main'), '1');
+});
+
+test('a burst of new topics shares one more read of the counts', async () => {
+  const page = await boot('/discuss/main');
+  const release = page.hold('channels');
+  const before = page.requests.filter(route => route === 'channels').length;
+  page.streams[0].open();
+  for (let id = 40; id < 50; id++) { page.server.topics.set(id, topic(id)); await page.streams[0].say('topic', topic(id)); }
+  await release();
+  assert.equal(page.count('main'), '12');
+  assert.equal(page.requests.filter(route => route === 'channels').length - before, 2);
 });
 
 test('a channel stays unread when a reply arrives while the counts are being read', async () => {
@@ -307,7 +318,8 @@ test('a channel stays unread when a reply arrives while the counts are being rea
   const release = page.hold('channels');
   page.streams[0].open();
   const later = Date.now() + 1000;
-  await page.streams[0].say('reply', {reply: reply(1, 9, 'New here'), topic: topic(9, {channel: 'lab', lastAt: later, replies: 1})});
+  page.server.topics.set(9, topic(9, {channel: 'lab', lastAt: later, replies: 1}));
+  await page.streams[0].say('reply', {reply: reply(1, 9, 'New here'), topic: page.server.topics.get(9)});
   await release();
   assert.equal(page.state.channels.get('lab').lastAt, later);
 });
@@ -319,5 +331,5 @@ test('live posts are set aside only while an answer is on its way', async () => 
   await page.streams[0].say('topic', topic(30));
   await page.streams[0].say('reply', {reply: reply(31, 1, 'Later'), topic: topic(1, {replies: 1})});
   assert.match(page.thread(), /Later/);
-  assert.deepEqual([page.state.newTopics, page.state.newReplies, page.state.newActivity], [null, null, null]);
+  assert.deepEqual([page.state.newTopics, page.state.newReplies], [null, null]);
 });

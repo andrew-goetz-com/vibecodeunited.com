@@ -34,13 +34,12 @@ const narrow = matchMedia('(max-width: 860px)');
 const app = $('app');
 const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set(),
   loading: false, failed: false, missing: '',
-  // Live posts that arrive while the list, the topic or the channel counts are being
-  // read. The answer may have been written before them, so they are added to it.
-  // Null when nothing is being read.
-  newTopics: null, newReplies: null, newActivity: null};
-// Answers can arrive out of order. Each view, list read and count read takes the next
-// number, and an answer is used only while its number is still the latest.
-let views = 0, listReads = 0, countReads = 0;
+  // Live posts that arrive while the list or the topic is being read. The answer may
+  // have been written before them, so they are added to it. Null when nothing is read.
+  newTopics: null, newReplies: null};
+// Answers can arrive out of order. Each view and each list read takes the next number,
+// and an answer is used only while its number is still the latest.
+let views = 0, listReads = 0;
 const identity = store.get('vcu-identity', {name: '', kind: 'human'});
 // The device key: a random secret made on the first visit and kept here. The server
 // turns it into the short code shown beside the name. There is no account behind it.
@@ -248,25 +247,23 @@ async function showLog(view) {
 async function refresh() {
   await Promise.all([show(true), readCounts()]);
 }
-async function readCounts() {
-  const read = ++countReads;
-  state.newActivity = [];
-  let data = null;
-  try { data = await api('channels'); } catch {}
-  if (read !== countReads) return;
-  const activity = state.newActivity;
-  state.newActivity = null;
-  if (!data) return;
-  for (const group of data.groups) for (const {slug, topics, lastAt} of group.channels) {
-    const channel = state.channels.get(slug);
-    if (!channel) continue;
-    // These counts include every topic made up to lastAt. Add only the later ones.
-    const missed = activity.filter(({topic}) => topic.channel === slug);
-    channel.countedTo = lastAt;
-    channel.topics = topics + missed.filter(({topic, isNew}) => isNew && topic.createdAt > lastAt).length;
-    channel.lastAt = Math.max(lastAt, ...missed.map(({topic}) => topic.lastAt));
-  }
-  renderChannels();
+// The counts always come from the server, one read at a time. An answer may or may not
+// include something that happened during the read, so that is followed by one more.
+let counting = null, countAgain = false;
+function readCounts() {
+  countAgain = true;
+  return counting ??= (async () => {
+    while (countAgain) {
+      countAgain = false;
+      try {
+        const {groups} = await api('channels');
+        for (const {slug, topics, lastAt} of groups.flatMap(group => group.channels))
+          Object.assign(state.channels.get(slug) || {}, {topics, lastAt});
+        renderChannels();
+      } catch {}
+    }
+    counting = null;
+  })();
 }
 
 // ---- Navigation: /discuss, /discuss/<channel>, /discuss/<channel>/<topic> ----
@@ -490,21 +487,11 @@ modForm.addEventListener('submit', async event => {
 
 // ---- Live updates ----
 
-// A new topic reaches this page twice when we posted it ourselves: once from our
-// own request and once from the live stream. `counted` makes sure it is counted once.
-const counted = new Set();
 const toTop = (topics, topic) => [topic, ...topics.filter(other => other.id !== topic.id)];
 function addTopic(topic, isNew) {
   const channel = state.channels.get(topic.channel);
-  if (channel) {
-    if (isNew && !counted.has(topic.id)) {
-      counted.add(topic.id);
-      // The counts may have been read after this topic was made, and include it already.
-      if (topic.createdAt > channel.countedTo) channel.topics++;
-      state.newActivity?.push({topic, isNew: true});
-    } else state.newActivity?.push({topic, isNew: false});
-    channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
-  }
+  if (channel) channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
+  if (isNew || counting) readCounts();
   if (topic.channel === state.slug) {
     state.newTopics?.push(topic);
     state.topics = toTop(state.topics, topic);
@@ -553,7 +540,7 @@ try {
   const data = await api('channels');
   state.groups = data.groups;
   for (const group of data.groups) for (const channel of group.channels) {
-    state.channels.set(channel.slug, Object.assign(channel, {countedTo: channel.lastAt}));
+    state.channels.set(channel.slug, channel);
     if (firstVisit) seen[channel.slug] = Date.now();
   }
   $('topic-title').maxLength = data.limits.titleMax;
