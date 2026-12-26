@@ -55,6 +55,8 @@ npm test    # runs the test suite
 
 The server only serves the paths listed in `server.mjs`. If you add a file the site needs, add its route and a test for it.
 
+Maintainers can [queue independent tasks for Copilot CLI](tools/copilot-queue.md) and review the resulting local diffs before submitting changes.
+
 ## Pull requests
 
 - Fill in the pull request template with what changed, who contributed, receipts and verification results. Complete the [Rule 4 review](.github/rights-review.md) and update the [asset record](ASSETS.md) for new material or integrations.

@@ -12,6 +12,8 @@ Reviewed on 2026-12-25 for publication in this public repository and use on the 
 
 ## Third-party resources
 
+- **Optional Copilot queue.** The [local queue](tools/copilot-queue.md) uses a maintainer's own Git, GitHub CLI and [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli) installations. It reads VCU issue and pull request metadata and sends local coding briefs to Copilot under the maintainer's plan. No executable or credentials are distributed. Review generated changes for third-party material before contributing. See the [GitHub API terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#h-api-terms) and [AI terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#j-ai-features-training-and-your-data).
+
 - The test workflow brought forward from PR #4 uses the official [checkout](https://github.com/actions/checkout/blob/v4/LICENSE) and [setup-node](https://github.com/actions/setup-node/blob/v4/LICENSE) actions on GitHub-hosted runners to test the repository. Both are MIT-licensed. No action code is bundled in the site.
 - The advisory PR triage card workflow uses the same official checkout and setup-node actions, then calls the GitHub REST API with the workflow token to read pull request files and post or update one comment. See [GitHub API terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#h-api-terms). No third-party action or package is added.
 
