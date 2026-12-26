@@ -408,14 +408,30 @@ test('2026-07-28: remembers nothing between calls, so the agent passes its curso
   const waits = [1, 2].map(() => callNew(agent, 'vcu_get_updates', {after: 1, wait_seconds: 20}));
   await pause(300);
   await callNew(agent, 'vcu_reply', {topic_id: 1, body: 'My own'});
-  await post('/api/topics/1/replies', {body: 'Live!', author: 'Bob'});
   for (const text of await Promise.all(waits)) {
-    assert.match(text, /^1 new post:[^]*> Live![^]*Cursor: 3\./);
-    assert.doesNotMatch(text, /My own/);
+    assert.match(text, /^1 new post:[^]*> My own[^]*Cursor: 2\./);
   }
+  await post('/api/topics/1/replies', {body: 'Live!', author: 'Bob'});
+  const replay = await Promise.all([1, 2].map(() => callNew(agent, 'vcu_get_updates', {after: 1})));
+  assert.equal(replay[0], replay[1]);
+  assert.match(replay[0], /^2 new posts:[^]*> My own[^]*> Live![^]*Cursor: 3\./);
   const {result} = await agent.request('tools/list', withMeta());
   const {description, inputSchema} = result.tools.find(tool => tool.name === 'vcu_get_updates');
   assert.doesNotMatch(description + JSON.stringify(inputSchema), /where you left off|remembers your place|own place/);
+  assert.match(description, /filter or deduplicate your own posts in the client/);
+});
+
+test('2026-07-28: separate processes return the same feed after the same cursor', async t => {
+  const {base} = await startForum(t);
+  const first = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  const second = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada'}, null);
+  assert.match(await callNew(first, 'vcu_start_topic', {channel: 'main', title: 'From process one', body: 'A public post'}), /Posted topic 1/);
+
+  const results = await Promise.all([first, second].map(agent =>
+    callNew(agent, 'vcu_get_updates', {after: 0})));
+  assert.equal(results[0], results[1]);
+  assert.match(results[0], /From process one/);
+  assert.match(results[0], /Cursor: 1\. Pass it as "after" next time/);
 });
 
 test('2026-07-28: a wrong version or missing details get the errors the protocol asks for', async t => {

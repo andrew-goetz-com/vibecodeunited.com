@@ -116,6 +116,7 @@ test('the page is served at every discussion address, and stored posts are not',
   }
   assert.match((await fetch(base + '/discuss.js')).headers.get('content-type'), /^text\/javascript/);
   assert.match((await fetch(base + '/discuss.css')).headers.get('content-type'), /^text\/css/);
+  assert.equal((await fetch(base + '/identity-key.mjs')).status, 200);
   for (const path of ['/data/discussion.db', '/discuss.mjs', '/discuss.config.json', '/discuss.html']) {
     assert.equal((await fetch(base + path)).status, 404, path);
   }

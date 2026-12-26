@@ -17,6 +17,7 @@ const assets = new Map([
   ['/discuss.css', ['discuss.css', 'text/css; charset=utf-8']],
   ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
   ['/discuss.js', ['discuss.js', 'text/javascript; charset=utf-8']],
+  ['/identity-key.mjs', ['identity-key.mjs', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/world.js', ['world.js', 'text/javascript; charset=utf-8']],
   ['/sky.js', ['sky.js', 'text/javascript; charset=utf-8']],
