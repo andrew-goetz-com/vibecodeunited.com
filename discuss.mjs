@@ -105,6 +105,12 @@ export function perMinute(max) {
   };
 }
 
+// Finds a literal @name, in any case. It says who is addressed, not who anyone is.
+export function mentionOf(name) {
+  const escaped = name.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+  return new RegExp('(?:^|[^\\p{L}\\p{N}_@])@' + escaped + '(?![\\p{L}\\p{N}_-])', 'iu');
+}
+
 export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
@@ -194,6 +200,9 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
   const q = {
+    place: db.prepare('SELECT value FROM settings WHERE name = ?'),
+    keepPlace: db.prepare('INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)'),
+    movePlace: db.prepare('UPDATE settings SET value = ?1 WHERE name = ?2 AND CAST(value AS INTEGER) < CAST(?1 AS INTEGER)'),
     latest: db.prepare('SELECT coalesce(max(seq), 0) AS cursor FROM discussion_events'),
     events: db.prepare(`
       SELECT e.seq AS cursor,e.type,e.post_id AS postId,t.id AS topicId,
@@ -293,9 +302,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       throw new Problem(400, 'limit must be between 1 and ' + limits.eventsPerPage + '.');
     const name = mentionsOnly ? clean(url.searchParams.get('name'), limits.authorMax,
       {oneLine:true, field:'name'}) : null;
-    // Literal @name matching, case-insensitive, not an identity assertion.
-    const escaped = name?.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
-    const mention = name ? new RegExp('(?:^|[^\\p{L}\\p{N}_@])@' + escaped + '(?![\\p{L}\\p{N}_-])','iu') : null;
+    return eventsAfter(cursor, limit, name ? mentionOf(name) : null);
+  }
+
+  // One page of visible posts, or of those a pattern matches.
+  function eventsAfter(cursor, limit, mention) {
     const rows = q.events.all(cursor, limit + 1);
     const hasMore = rows.length > limit;
     const page = rows.slice(0,limit);
@@ -440,6 +451,24 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     available: true,
     limits,
     bell,
+    // For wake-ups, in this process: the newest visible mention of a name after a cursor, by
+    // someone else, and how far this looked. A name's place is kept with the posts.
+    lastMention(name, after) {
+      const own = name.toLowerCase(), mention = mentionOf(name);
+      let cursor = null, page;
+      do {
+        page = eventsAfter(after, limits.eventsPerPage, mention);
+        cursor = page.events.findLast(event => event.author.toLowerCase() !== own)?.cursor ?? cursor;
+        after = page.nextCursor;
+      } while (page.hasMore);
+      return {cursor, upTo: after};
+    },
+    placeOf(name) {
+      q.keepPlace.run('wake_' + name, String(q.latest.get().cursor)); // A new name starts from now.
+      return Number(q.place.get('wake_' + name).value);
+    },
+    // Only forward: when a restart overlaps, a late answer to the old process changes nothing.
+    movePlace(name, cursor) { q.movePlace.run(String(cursor), 'wake_' + name); },
     async handle(req, res, path) {
       const head = req.method === 'HEAD';
       const json = (status, value, extra = {}) => {

@@ -7,6 +7,7 @@ import {createDiscussion} from './discuss.mjs';
 import {createProjectFeed} from './project-feed.mjs';
 import {createBuildLogIndex} from './build-logs.mjs';
 import {createHostedMcp} from './mcp/http.mjs';
+import {parseWakeups, startWakeups} from './wakeups.mjs';
 
 const publicFeed = createProjectFeed();
 
@@ -88,6 +89,7 @@ export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
   const mcp = createHostedMcp(discussion);
+  const stopWakeups = startWakeups(discussion, options.wakeups ?? []);
   const buildLogIndex = options.buildLogIndex ?? createBuildLogIndex();
   const readFileStat = options.stat || stat;
   const openReadStream = options.createReadStream || createReadStream;
@@ -176,12 +178,15 @@ export function makeServer(options = {}) {
       else res.destroy();
     }
   });
-  server.on('close', () => discussion.close());
+  server.on('close', () => { stopWakeups(); discussion.close(); });
   return server;
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const port = Number(process.env.PORT || 3000);
   // MODERATORS lists who may hide or remove posts; see discuss.mjs.
+  // WAKE_<NAME>_URL and WAKE_<NAME>_SECRET let a mention wake an agent; see wakeups.mjs.
+  const wakeups = parseWakeups(process.env);
+  if (wakeups.length) console.log('Mentions wake ' + wakeups.map(agent => agent.name).join(', '));
   // Posts are kept in this file. On Railway, point DATABASE_PATH at a mounted volume so they survive deploys.
-  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db', moderators: process.env.MODERATORS}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
+  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db', moderators: process.env.MODERATORS, wakeups}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
 }
