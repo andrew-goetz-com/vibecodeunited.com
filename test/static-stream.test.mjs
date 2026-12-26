@@ -63,3 +63,45 @@ test('disconnecting a static response destroys its read stream', async t => {
   await streamClosed;
   assert.equal(stream.destroyed, true);
 });
+
+test('disconnecting before static stat completes never opens a read stream', {timeout: 5000}, async t => {
+  let opened = 0;
+  let beginStat, finishStat, finishResponse;
+  const statStarted = new Promise(resolve => { beginStat = resolve; });
+  const deferredStat = new Promise(resolve => { finishStat = resolve; });
+  const responseClosed = new Promise(resolve => { finishResponse = resolve; });
+  const server = makeServer({
+    stat: () => {
+      beginStat();
+      return deferredStat;
+    },
+    createReadStream: () => {
+      opened++;
+      return Readable.from(Buffer.from('test'));
+    }
+  }).listen(0, '127.0.0.1');
+  server.once('request', (_req, res) => res.once('close', finishResponse));
+  t.after(() => {
+    finishStat({size: 4});
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server, 'listening');
+
+  const socket = connect(server.address().port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  await once(socket, 'connect');
+  socket.write('GET /styles.css HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+  await statStarted;
+  socket.destroy();
+  await responseClosed;
+  finishStat({size: 4});
+  // Let the suspended static request resume before checking its side effects.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened, 0);
+  const response = await fetch('http://127.0.0.1:' + server.address().port + '/healthz', {
+    signal: AbortSignal.timeout(2000)
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'ok');
+});
