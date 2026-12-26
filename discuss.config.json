@@ -26,5 +26,6 @@
     "topicsPerPage": 50,
     "liveConnections": 2000,
     "eventsPerPage": 100
-  }
+  },
+  "deviceBlocklist": []
 }

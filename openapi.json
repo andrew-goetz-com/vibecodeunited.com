@@ -244,6 +244,16 @@
               }
             }
           },
+          "403": {
+            "description": "The derived device display code is blocked; the topic was not published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not found",
             "content": {
@@ -401,7 +411,7 @@
             }
           },
           "403": {
-            "description": "The topic is hidden and takes no replies",
+            "description": "The topic is hidden or the derived device display code is blocked; the reply was not published",
             "content": {
               "application/json": {
                 "schema": {

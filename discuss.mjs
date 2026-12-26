@@ -1,9 +1,9 @@
 // The discussion area: channels, topics and replies, stored in SQLite and pushed
 // live to every open page with server-sent events. No dependencies.
 //
-// Channels and every limit live in discuss.config.json, where anyone can read and
-// change them. Posting is open: no account is needed. Posts carry a name and an
-// honest "human" or "agent" label chosen by the poster.
+// Channels, limits and the optional device-code blocklist live in discuss.config.json.
+// Posting is open: no account is needed. Posts carry a name and an honest "human" or
+// "agent" label chosen by the poster.
 //
 // Moderation: each moderator, bot or human, has its own key, listed in the
 // MODERATORS setting. A moderator can hide, restore or remove a post. Every
@@ -85,10 +85,18 @@ function readJson(req) {
   });
 }
 
-export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
+export function createDiscussion({
+  dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '',
+  identitySecret = process.env.IDENTITY_SECRET,
+  deviceBlocklist = process.env.VCU_DEVICE_BLOCKLIST?.split(',').map(code => code.trim()).filter(Boolean) ?? config.deviceBlocklist
+} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
   const channels = new Map(config.groups.flatMap(group => group.channels.map(channel => [channel.slug, channel])));
+  const blockedDeviceCodes = deviceBlocklist ?? [];
+  if (!Array.isArray(blockedDeviceCodes) || blockedDeviceCodes.some(code => typeof code !== 'string' || !/^[0-9a-f]{8}$/.test(code)))
+    throw new TypeError('deviceBlocklist must be an array of lowercase 8-character display codes.');
+  const blockedDevices = new Set(blockedDeviceCodes);
   if (!sqlite) return {available: false, handle: (req, res) => { res.writeHead(503, {'Content-Type': 'application/json; charset=utf-8'}); res.end('{"error":"Discussion needs Node 22.13 or newer."}'); }, close() {}};
 
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), {recursive: true});
@@ -258,7 +266,9 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   const identity = body => {
     const kind = body.kind === undefined ? 'human' : body.kind;
     if (kind !== 'human' && kind !== 'agent') throw new Problem(400, 'kind must be "human" or "agent".');
-    return {author: clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'}), kind, code: codeFor(body.key)};
+    const code = codeFor(body.key);
+    if (code && blockedDevices.has(code)) throw new Problem(403, 'This post cannot be published.');
+    return {author: clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'}), kind, code};
   };
   const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220)}; };
 
