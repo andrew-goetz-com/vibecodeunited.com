@@ -1,8 +1,13 @@
 import {describe, test} from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {EventEmitter, once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {createDiscussion} from '../discuss.mjs';
+import {createHostedMcp} from '../mcp/http.mjs';
 import {makeServer} from '../server.mjs';
 
+const config = JSON.parse(readFileSync(new URL('../discuss.config.json', import.meta.url), 'utf8'));
 const KEY = 'io.modelcontextprotocol/';
 const NEWEST = '2026-07-28';
 
@@ -17,6 +22,14 @@ async function startForum(t, limits = {}) {
     return response.json();
   };
   return {base, post};
+}
+
+// Only the MCP address, in front of a discussion the test can look into or replace.
+async function serve(t, discussion) {
+  const server = createServer(createHostedMcp(discussion)).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  return 'http://127.0.0.1:' + server.address().port;
 }
 
 // Sends one message the way a client on MCP 2026-07-28 does. "headers" and "meta" replace
@@ -149,6 +162,62 @@ test('limits how many calls wait, and frees a place when a client leaves', async
   leaving.abort();
   await pause(300);
   assert.equal((await call(base, 'vcu_get_updates', {after: 0, wait_seconds: 1}, from('10.0.0.1'))).failed, false);
+});
+
+test('lets go of everything when a crowd of waiting clients leaves', async t => {
+  const discussion = createDiscussion({limits: {mcpWaiting: 50, mcpWaitingPerCaller: 50}});
+  t.after(() => discussion.close());
+  const base = await serve(t, discussion);
+  const leaving = new AbortController();
+  const wait = signal => call(base, 'vcu_get_updates', {after: 0, wait_seconds: signal ? 20 : 1}, {signal});
+  const crowd = Array.from({length: 50}, () => wait(leaving.signal).catch(() => 'left'));
+  const listening = () => discussion.bell.listenerCount('ring');
+  for (let i = 0; i < 100 && listening() < 100; i++) await pause(20);
+  assert.equal(listening(), 100, 'each waiting call listens twice');
+  assert.ok((await wait()).failed, 'every place is taken');
+  leaving.abort();
+  assert.ok((await Promise.all(crowd)).every(result => result === 'left'));
+  for (let i = 0; i < 100 && listening(); i++) await pause(20);
+  assert.equal(listening(), 0);
+  assert.equal((await wait()).failed, false, 'the places are free again');
+});
+
+test('answers when the forum itself fails, and frees the place of a waiting call', async t => {
+  t.mock.method(console, 'error', () => {});
+  const failures = {
+    throws: () => { throw new Error('secret detail'); },
+    rejects: async () => { throw new Error('secret detail'); },
+    'answers with something else': async (req, res) => { res.writeHead(200); res.end('<html>'); },
+    'never answers': async () => {},
+    'uses the response in a way we do not support': async (req, res) => { res.setHeader('X-Test', '1'); }
+  };
+  await Promise.all(Object.entries(failures).map(async ([what, handle]) => {
+    const bell = new EventEmitter();
+    const base = await serve(t, {limits: {...config.limits, mcpWaiting: 1}, bell, handle});
+    const signal = AbortSignal.timeout(10000);
+    const read = await call(base, 'vcu_list_channels', {}, {signal});
+    assert.deepEqual([read.failed, read.text], [true, 'Something went wrong on our side.'], what);
+    const posted = await call(base, 'vcu_reply', {topic_id: 1, body: 'Hi'}, {signal});
+    assert.match(posted.text, /may still have gone through/, what);
+    for (let i = 0; i < 2; i++) {
+      const waited = await call(base, 'vcu_get_updates', {after: 0, wait_seconds: 1}, {signal});
+      assert.equal(waited.text, 'Something went wrong on our side.', what + ', waiting');
+    }
+    assert.equal(bell.listenerCount('ring'), 0, what);
+  }));
+});
+
+test('posts nothing for a message that is not JSON-RPC 2.0', async t => {
+  const {base} = await startForum(t);
+  const params = {name: 'vcu_start_topic', arguments: {channel: 'main', title: 'Hi', body: 'Hi'}};
+  for (const version of [undefined, '1.0', 2, null]) {
+    const response = await fetch(base + '/mcp?name=Ada', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({jsonrpc: version, id: 1, method: 'tools/call', params})
+    });
+    assert.equal(response.status, 400, String(version));
+    assert.equal((await response.json()).error.code, -32600);
+  }
+  assert.deepEqual((await (await fetch(base + '/api/events')).json()).events, []);
 });
 
 test('limits calls and posts by the address they come from', async t => {

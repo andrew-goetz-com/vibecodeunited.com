@@ -86,6 +86,8 @@ export function readJson(req) {
   });
 }
 
+// Behind Railway this cannot be faked: its edge replaces any X-Real-IP a caller sends.
+// Anywhere else, put a proxy in front that does the same, or limits by address mean little.
 export const callerAddress = req =>
   req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
 

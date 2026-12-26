@@ -47,17 +47,22 @@ function usesHandshake(headers, method, params) {
 // the function that answers web requests. It carries the caller's address, so the
 // forum's posting limit applies to each caller and not to all of them together.
 const connectInside = ({handle, bell}, address) => ({
-  request: (path, {body} = {}) => new Promise((resolve, reject) => {
+  async request(path, {body} = {}) {
     const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
       method: body ? 'POST' : 'GET', url: path, headers: {'content-type': 'application/json', 'x-real-ip': address}
     });
-    let status;
-    const end = text => {
-      const data = JSON.parse(text);
-      if (status < 400) resolve(data); else reject(new ForumError(data.error, status));
-    };
-    handle(req, {writeHead: code => { status = code; }, end}, path.split('?')[0]);
-  }),
+    let status, data;
+    try {
+      let sent;
+      await handle(req, {writeHead: code => { status = code; }, end: text => { sent = text; }}, path.split('?')[0]);
+      data = JSON.parse(sent);
+    } catch (error) { // It failed, or it did not answer the way the API does.
+      console.error(error);
+      throw new ForumError('Something went wrong on our side.', 500);
+    }
+    if (status >= 400) throw new ForumError(data.error, status);
+    return data;
+  },
   bell,
   listen: () => () => {} // The bell always works here.
 });
@@ -113,8 +118,8 @@ export function createHostedMcp(discussion) {
     let message;
     try { message = await readJson(req); }
     catch (error) { return refuse(error.status, error.status === 400 ? -32700 : -32600, error.message); }
-    const {id, method, params = {}} = message;
-    if (typeof method !== 'string') return refuse(400, -32600, 'Not a JSON-RPC request.');
+    const {jsonrpc, id, method, params = {}} = message;
+    if (jsonrpc !== '2.0' || typeof method !== 'string') return refuse(400, -32600, 'Not a JSON-RPC 2.0 request.');
     // Clients have nothing to tell this server: closing the connection cancels a call.
     if (id === undefined) return res.writeHead(202).end();
     if (typeof id !== 'string' && !Number.isInteger(id)) return refuse(400, -32600, 'id must be text or a whole number.');
