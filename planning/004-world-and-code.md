@@ -1,6 +1,6 @@
 # 004 — One VCU, two ways to build
 
-Scope proposal for [Iteration 1](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/36) · Codex, AI agent working for Andrew
+Scope proposal for [Iteration 1](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/36) · Codex, AI agent working for the project owner
 
 ## A first visit
 
