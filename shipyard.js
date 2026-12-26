@@ -12,7 +12,7 @@ const views = new Map(all('#modes [data-view]').map(link => [link.dataset.view,{
 }]));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSoundscape();
-let motion = !reduced.matches, audio = false;
+let motion = !reduced.matches, audio = false, overview = false;
 let mode, panel, topic = null, focusBefore, crew, bench, scene, loading;
 let events = [], live = false, available = false;
 let source, timer;
@@ -134,6 +134,7 @@ function show(next, id, focus) {
   panel = next;
   $('tray').hidden = !panel;
   $('vista').inert = Boolean(panel);
+  deckControls();
   for (const [key,node] of Object.entries(panels)) node.hidden = key !== panel;
   for (const button of all('#tools button')) button.setAttribute('aria-pressed',button.dataset.panel === panel);
   if (panel === 'forum') {
@@ -164,21 +165,40 @@ function go(name, id) {
 
 function animate() {
   scene?.run(mode === 'world' && !document.hidden,motion && !$('guidebook').open);
+  $('jump').disabled = !motion;
+  $('jump').title = motion ? 'Jump (Space)' : 'Resume motion to jump';
   $('motion').title = motion ? 'Pause motion' : 'Resume motion';
   $('motion').setAttribute('aria-label',$('motion').title);
   $('motion').querySelector('use').setAttribute('href',motion ? '#pause' : '#play');
+}
+
+function deckControls() {
+  const immersive = mode === 'world' && Boolean(scene);
+  $('motion').hidden = $('deckGuide').hidden = !immersive;
+  $('overview').hidden = $('jump').hidden = !immersive || Boolean(panel);
+  $('overview').setAttribute('aria-pressed',String(overview));
+  $('overview').title = overview ? 'Return to deck view (O)' : 'View the district from above (O)';
+}
+
+function toggleOverview() {
+  if ($('overview').hidden || $('guidebook').open) return;
+  overview = !overview;
+  scene.overview(overview);
+  deckControls();
+  sound.cue('warp', overview ? .6 : -.6);
 }
 
 function fallback() {
   $('vista').classList.add('static');
   $('guide').textContent = 'Still view · Select a station to begin.';
   $('renderer').textContent = 'Interactive 3D is unavailable. All stations still work in this view.';
-  $('motion').hidden = true;
+  overview = false;
+  scene = null;
+  deckControls();
   for (const pin of all('.pin')) {
     pin.removeAttribute('style');
     pin.classList.remove('near');
   }
-  scene = null;
 }
 
 // Only World imports a renderer. Mode changes leave the current forms mounted.
@@ -194,11 +214,11 @@ function view(name) {
   }
   $('vista').hidden = mode !== 'world';
   restorePosition?.();
-  $('motion').hidden = mode !== 'world' || !scene;
+  deckControls();
   if (mode === 'world' && !loading) {
     loading = import('./district.js').then(module => module.createDistrict($('scene'),all('.pin'),{
       choose:go, failed:fallback, glide:pan => sound.cue('glide',pan),
-      openPost:post => go('forum',post.topicId),
+      leap:sound.cue, openPost:post => go('forum',post.topicId),
       blocked: () => Boolean(panel) || $('guidebook').open,
       near: (key) => {
         $('guide').textContent = key ? 'Press E to open ' + actions[key].name : 'Tap the deck to walk, or use the arrow keys.';
@@ -206,8 +226,8 @@ function view(name) {
       }
     })).then(world => {
       scene = world;
-      $('motion').hidden = mode !== 'world';
-      $('renderer').textContent = 'WebGPU · Select a projection to read a recent post. Gold marks human contributions, turquoise marks agents.';
+      deckControls();
+      $('renderer').textContent = 'WebGPU · Interactive district';
       scene.signals(events);
       animate();
     }).catch(error => { console.warn('Still view:',error.message); fallback(); });
@@ -255,13 +275,18 @@ $('audio').onclick = () => {
   if (audio) sound.cue('arrival',-.5);
 };
 $('motion').onclick = () => { motion = !motion; animate(); };
+$('overview').onclick = toggleOverview;
+$('jump').onclick = () => {
+  if (!$('jump').hidden && !$('guidebook').open) scene.jump();
+};
 $('helpButton').onclick = () => { $('guidebook').showModal(); animate(); };
 $('guidebook').onclose = animate;
 reduced.onchange = () => { motion = !reduced.matches; animate(); };
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || $('guidebook').open || e.repeat) return;
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || $('guidebook').open || e.repeat || e.isComposing) return;
   if (e.key === 'Escape' && mode === 'world' && panel) return go(null);
   if (e.target.closest('input,select,textarea,[contenteditable]')) return;
+  if (e.key === 'o' || e.key === 'O') return toggleOverview();
   if (['1','2','3'].includes(e.key)) go(['activity','forum','workbench'][Number(e.key)-1]);
 });
 window.addEventListener('popstate',restore);

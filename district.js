@@ -1,4 +1,5 @@
-import {geometry,stations} from './dock.js';
+import {geometry,stations,unpack} from './dock.js';
+import {animator,poseSize,readClips} from './motion.js';
 import {createRenderer} from './gpu.js';
 
 const clamp = (lo,x,hi) => Math.max(lo,Math.min(x,hi));
@@ -11,15 +12,18 @@ export function walkable(x,z) {
     Math.hypot(Math.abs(x)-7.67,z-2.68)>1.3;
 }
 
-export async function createDistrict(canvas,pins,{choose,near,blocked,failed,glide,openPost}) {
+export async function createDistrict(canvas,pins,{choose,near,blocked,failed,glide,openPost,leap}) {
   if (!navigator.gpu) throw Error('No WebGPU');
   let lost = false;
-  const gpu = await createRenderer(canvas,await geometry(),() => {
+  const [mesh,poses]=await Promise.all([geometry(),unpack('poses')]);
+  const pilot=animator(readClips(poses));
+  const gpu = await createRenderer(canvas,mesh,() => {
     lost=true;
     stop();
     failed();
   });
-  const frame = new Float32Array(52);
+  const frame = new Float32Array(56+poseSize);
+  let overview=false, transition=0, sprint=false, heading=0;
   const pressed = new Set();
   let x=0, z=4.8, yaw=0, time=0, flash=0, intro=1;
   let width, height, current, target, tick, previous, active=false, motion;
@@ -42,35 +46,48 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
   function render() {
     if (!active || !width || lost) return;
     const aspect=width/height;
-    const pitch=.166;
-    const c=Math.cos(pitch), s=Math.sin(pitch);
+    const blend=transition*transition*(3-2*transition);
+    const mix=(a,b)=>a+(b-a)*blend;
+    const pitch=mix(.166,.728), bearing=.43*blend;
+    const c=Math.cos(pitch), s=Math.sin(pitch), cos=Math.cos(bearing), sin=Math.sin(bearing);
+    const zoom=mix(Math.min(1.78,1.32+aspect*.39),1.86);
     const distance=7.2+intro*2.1+Math.max(0,1.25-aspect)*4;
-    const zoom=Math.min(1.78,1.32+aspect*.39);
-    const camX=x*.84, camY=3.96+intro*2.15+Math.max(0,1.25-aspect)*1.44, camZ=z+distance;
+    const range=Math.max(21.2,17.3/aspect);
+    const back=mix(distance,range*Math.cos(.728));
+    const camX=mix(x*.84,0)+sin*back;
+    const camY=mix(3.96+intro*2.15+Math.max(0,1.25-aspect)*1.44,.7+range*Math.sin(.728));
+    const camZ=mix(z,1)+cos*back;
     frame.set([camX,camY,camZ,aspect,x,z,yaw,time,c,s,zoom,flash]);
+    frame.set([cos,-sin,sin,cos],52);
+    frame.set(pilot.pose,56);
+    function project(u,v,w) {
+      const forward=(camX-u)*sin+(camZ-w)*cos;
+      const depth=forward*c+(camY-v)*s;
+      const scale=height*zoom/(2*depth);
+      return [width/2+((u-camX)*cos-(w-camZ)*sin)*scale,
+        height/2-((v-camY)*c+forward*s)*scale,scale,depth];
+    }
     messengers.forEach((button,i) => {
       if (button.hidden) return;
       const side=i%2 ? 1:-1;
       const angle=time*.43+i*2.45;
-      const u=side*(i<2 ? 2.58+.51*Math.cos(angle) : 4.91+.64*Math.sin(angle));
-      const w=(i<2 ? -.62:2.89)+.67*Math.sin(angle);
-      const turn=side*(.56+.77*Math.sin(angle));
+      const human=frame[i+12]===2;
+      const u=side*(i<2 ? 2.84:4.67)+(human ? 0:.53*Math.cos(angle));
+      const w=(i<2 ? -.25:2.77)+(human ? 0:.57*Math.sin(angle));
+      const turn=side*(.44+(human ? .17:.68)*Math.sin(angle));
       frame.set([u,w,turn,frame[i+12]],36+4*i);
-      const d=(camZ-w)*c+(camY-.75)*s;
-      const px=width/2+(u-camX)*height*zoom/(2*d);
-      const py=height/2-((.75-camY)*c+(camZ-w)*s)*height*zoom/(2*d);
+      const [px,py,scale,d]=project(u,human ? .89:1.05,w);
       button.style.transform='translate('+px+'px,'+py+'px) translate(-50%,-50%)';
-      button.style.height=clamp(43,height*zoom*.61/d,133)+'px';
+      button.style.height=clamp(43,scale*(human ? 1.78:1.19),215)+'px';
       button.style.visibility=d<1 || px<15 || px>width-15 || py>height*.83 ? 'hidden':'visible';
+      const edge=px<86 ? 'left':px>width-86 ? 'right':'';
+      if (button.dataset.edge!==edge) button.dataset.edge=edge;
     });
     gpu.draw(frame);
     vista.style.backgroundPosition=(50+camX*.85)+'% center';
     for (const pin of pins) {
       const key=pin.dataset.panel;
-      const [u,v,w]=stations[key];
-      const d=(camZ-w)*c-(v-camY)*s;
-      const left=width/2+(u-camX)*height*zoom/(2*d);
-      const top=height/2-((v-camY)*c+(camZ-w)*s)*height*zoom/(2*d);
+      const [left,top]=project(...stations[key]);
       const edge=key==='workbench' ? 78 : 59;
       pin.style.left=clamp(edge,left,width-edge)+'px';
       pin.style.top=clamp(height>530 ? 128 : 91,top-25,height*.7)+'px';
@@ -85,7 +102,16 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
     if (walkable(x+dx*velocity,z)) x+=dx*velocity;
     if (walkable(x,z+dz*velocity)) z+=dz*velocity;
     if (oldX===x && oldZ===z) target=null;
-    else { yaw=Math.atan2(dx,-dz); glide(x/8); }
+    else {
+      heading=Math.atan2(-dx,dz);
+      if (!motion) yaw=heading;
+      if (pilot.state!=='Jump') glide(x/8);
+    }
+  }
+  function jump() {
+    if (!active || lost || blocked() || !motion || !pilot.jump()) return;
+    leap('jump',x/8);
+    schedule();
   }
   function update(now) {
     tick=0;
@@ -96,11 +122,25 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
       time+=dt;
       flash=Math.max(0,flash-dt*.65);
       intro=Math.max(0,intro-dt*.95);
+      transition=clamp(0,transition+(overview?1:-1)*dt*1.15,1);
     }
     if (blocked()) stop();
     const held=(a,b) => Number(pressed.has(a)||pressed.has(b));
-    if (pressed.size) approach(held('d','arrowright')-held('a','arrowleft'),held('s','arrowdown')-held('w','arrowup'),dt*4.35);
-    else if (target) approach(target[0]-x,target[1]-z,dt*4.35);
+    const step=dt*(sprint?5.1:2.32);
+    const oldX=x, oldZ=z;
+    if (pressed.size) {
+      const dx=held('d','arrowright')-held('a','arrowleft');
+      const dz=held('s','arrowdown')-held('w','arrowup');
+      approach(dx*frame[52]+dz*frame[54],dx*frame[53]+dz*frame[55],step);
+    } else if (target) approach(target[0]-x,target[1]-z,step);
+    if (motion) {
+      const turn=heading-yaw;
+      yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-dt*21));
+      if (pilot.update(dt,x!==oldX || z!==oldZ,sprint)) {
+        flash=1;
+        leap('land',x/8);
+      }
+    }
     const closest=Object.keys(stations).find(key => {
       const [px,,pz]=stations[key];
       return Math.hypot(px-x,pz-z)<(key==='activity'?3.35:2.45);
@@ -114,6 +154,7 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
   }
   function stop() {
     pressed.clear();
+    sprint=false;
     target=null;
   }
   canvas.addEventListener('pointerdown',e => {
@@ -122,7 +163,9 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
     const a=(1-2*e.clientY/height)/zoom;
     const d=cy/(s-a*c);
     if (d<=0 || !Number.isFinite(d)) return;
-    target=[cx+(2*e.clientX-width)*d/(height*zoom),cz-d*(c+a*s)];
+    const dx=(2*e.clientX-width)*d/(height*zoom), dz=-d*(c+a*s);
+    target=[cx+dx*frame[52]+dz*frame[54],cz+dx*frame[53]+dz*frame[55]];
+    canvas.focus({preventScroll:true});
     schedule();
   });
   window.addEventListener('blur',stop);
@@ -130,22 +173,41 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
     if (e.defaultPrevented || !active || lost || blocked() || e.ctrlKey || e.metaKey || e.altKey) return;
     const key=e.key.toLowerCase();
     if (key==='e' && current && !e.repeat) choose(current);
-    if (key==='r') { stop(); x=0; z=4.8; yaw=0; schedule(); }
+    if (key==='r') { stop(); x=0; z=4.8; heading=yaw=0; pilot.reset(); schedule(); }
+    if (key==='shift') sprint=true;
+    if (key===' ' && !e.target.closest('button,a,input,select,textarea,[contenteditable]')) {
+      e.preventDefault();
+      if (!e.repeat) jump();
+    }
     if (keys.has(key)) {
       e.preventDefault();
+      canvas.focus({preventScroll:true});
       pressed.add(key);
       target=null;
       schedule();
     }
   });
-  window.addEventListener('keyup',e => pressed.delete(e.key.toLowerCase()));
+  window.addEventListener('keyup',e => {
+    if (e.key==='Shift') sprint=false;
+    pressed.delete(e.key.toLowerCase());
+  });
   new ResizeObserver(resize).observe(canvas);
 
   return {
+    jump,
+    overview(enabled) {
+      overview=enabled;
+      if (!motion) transition=Number(enabled);
+      vista.classList.toggle('overview',enabled);
+      schedule();
+    },
     run(visible,animate) {
       active=visible;
       motion=animate;
-      if (!motion) intro=flash=0;
+      if (!motion) {
+        intro=flash=0;
+        transition=Number(overview);
+      }
       stop();
       cancelAnimationFrame(tick);
       tick=0;
@@ -155,7 +217,7 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
       schedule();
     },
     signals(events) {
-      frame.fill(0,12);
+      frame.fill(0,12,52);
       events.slice(0,24).forEach((e,i) => {frame[i+12]=e.kind==='agent'?1:2;});
       messengers.forEach((button,i) => {
         const post = events[i];
@@ -163,6 +225,8 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
         const name = post ? (post.author || 'Anonymous')+' · '+(post.kind==='agent'?'Agent':'Human') : '';
         button.setAttribute('aria-label', post ? 'Read recent post by '+name+' — '+post.title : '');
         button.dataset.name = name;
+        button.dataset.author = post?.author || 'Anonymous';
+        button.dataset.kind = post?.kind || '';
         button.onclick = post ? () => openPost(post) : null;
       });
       schedule();
