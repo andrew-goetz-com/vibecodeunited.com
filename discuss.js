@@ -34,12 +34,13 @@ const narrow = matchMedia('(max-width: 860px)');
 const app = $('app');
 const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set(),
   loading: false, failed: false, missing: '',
-  // Live posts since the open list and the open topic were last asked for. An answer
-  // may have been written before them, so they are added to it when it arrives.
-  newTopics: [], newReplies: []};
-// Answers can arrive out of order. Each view and each list read takes the next number,
-// and an answer is used only while its number is still the latest.
-let views = 0, listReads = 0;
+  // Live posts that arrive while the list, the topic or the channel counts are being
+  // read. The answer may have been written before them, so they are added to it.
+  // Null when nothing is being read.
+  newTopics: null, newReplies: null, newActivity: null};
+// Answers can arrive out of order. Each view, list read and count read takes the next
+// number, and an answer is used only while its number is still the latest.
+let views = 0, listReads = 0, countReads = 0;
 const identity = store.get('vcu-identity', {name: '', kind: 'human'});
 // The device key: a random secret made on the first visit and kept here. The server
 // turns it into the short code shown beside the name. There is no account behind it.
@@ -176,7 +177,7 @@ function replyRow(reply) {
 function renderThread(topic, answered) {
   const known = new Set(answered.map(reply => reply.id));
   const replies = topic.hidden ? answered : [...answered, ...state.newReplies.filter(reply => !known.has(reply.id))];
-  state.newReplies = [];
+  state.newReplies = null;
   const thread = $('thread');
   if (topic.hidden) thread.replaceChildren(el('h1', '', topic.title), hiddenNote(topic.hidden), tools('topic', topic));
   else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), tools('topic', topic));
@@ -245,13 +246,27 @@ async function showLog(view) {
 // After a moderation action or a gap in the live stream: fetch the topic list, the
 // open topic and the counts again. What is on screen stays until the answers arrive.
 async function refresh() {
-  const shown = show(true);
-  try {
-    const data = await api('channels');
-    for (const group of data.groups) for (const channel of group.channels) Object.assign(state.channels.get(channel.slug) || {}, {topics: channel.topics, lastAt: channel.lastAt});
-    renderChannels();
-  } catch {}
-  await shown;
+  await Promise.all([show(true), readCounts()]);
+}
+async function readCounts() {
+  const read = ++countReads;
+  state.newActivity = [];
+  let data = null;
+  try { data = await api('channels'); } catch {}
+  if (read !== countReads) return;
+  const activity = state.newActivity;
+  state.newActivity = null;
+  if (!data) return;
+  for (const group of data.groups) for (const {slug, topics, lastAt} of group.channels) {
+    const channel = state.channels.get(slug);
+    if (!channel) continue;
+    // These counts include every topic made up to lastAt. Add only the later ones.
+    const missed = activity.filter(({topic}) => topic.channel === slug);
+    channel.countedTo = lastAt;
+    channel.topics = topics + missed.filter(({topic, isNew}) => isNew && topic.createdAt > lastAt).length;
+    channel.lastAt = Math.max(lastAt, ...missed.map(({topic}) => topic.lastAt));
+  }
+  renderChannels();
 }
 
 // ---- Navigation: /discuss, /discuss/<channel>, /discuss/<channel>/<topic> ----
@@ -264,6 +279,13 @@ async function show(again = false) {
   $('mod-form').hidden = true;
   $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
   const channel = state.channels.get(slug);
+  const topicId = channel && Number(id) || null;
+  // Leave the previous topic at once, before anything is read, so that its reply box
+  // is never shown under another address.
+  if (topicId !== state.topicId) {
+    state.topicId = topicId;
+    clearThread(topicId ? 'Loading topic…' : undefined);
+  }
   if (!channel) {
     // An address that names no channel says so, instead of quietly showing another one.
     if (slug) state.missing = slug.slice(0, 40);
@@ -274,7 +296,6 @@ async function show(again = false) {
     renderChannels();
     return;
   }
-  const topicId = Number(id) || null;
   app.dataset.view = topicId ? 'thread' : 'topics';
   if (slug !== state.slug || again) {
     if (slug !== state.slug) {
@@ -291,35 +312,37 @@ async function show(again = false) {
     state.newTopics = [];
     let topics = null;
     try { topics = (await api('channels/' + slug + '/topics')).topics; } catch {}
-    if (read === listReads && state.slug === slug) {
-      state.loading = false;
-      state.failed = !topics;
-      state.topics = state.newTopics.reduce(toTop, topics || []);
-      renderTopics();
+    if (read === listReads) {
+      const arrived = state.newTopics;
+      state.newTopics = null;
+      if (state.slug === slug) {
+        state.loading = false;
+        state.failed = !topics;
+        state.topics = arrived.reduce(toTop, topics || []);
+        renderTopics();
+      }
     }
     // The visitor has moved on. The list may still be theirs, but the rest is not.
     if (view !== views) return;
   }
   seen[slug] = Date.now();
   store.set('vcu-seen', seen);
-  // Leave the previous topic at once, so its reply box can never post to the next one.
-  if (topicId !== state.topicId) clearThread();
-  state.topicId = topicId;
-  state.newReplies = [];
   renderChannels();
   renderTopics();
   if (!topicId) {
-    clearThread();
     document.title = channel.name + ' — VibeCodeUnited';
     return;
   }
   if ($('thread').hidden) clearThread('Loading topic…');
+  state.newReplies = [];
   try {
     const data = await api('topics/' + topicId);
     if (view !== views) return;
     renderThread(data.topic, data.replies);
   } catch {
-    if (view === views) clearThread('That topic could not be found.');
+    if (view !== views) return;
+    state.newReplies = null;
+    clearThread('That topic could not be found.');
   }
 }
 function go(path, replace) {
@@ -365,6 +388,8 @@ wire($('topic-form'), async data => {
   await go('/discuss/' + topic.channel + '/' + topic.id);
 });
 wire($('reply-form'), async data => {
+  // Ctrl + Enter can still reach the form in the moment it is hidden.
+  if ($('reply-form').hidden) throw new Error('The topic had not loaded yet, so this was not sent.');
   const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()});
   addReply(reply);
 });
@@ -472,11 +497,16 @@ const toTop = (topics, topic) => [topic, ...topics.filter(other => other.id !== 
 function addTopic(topic, isNew) {
   const channel = state.channels.get(topic.channel);
   if (channel) {
-    if (isNew && !counted.has(topic.id)) { counted.add(topic.id); channel.topics++; }
+    if (isNew && !counted.has(topic.id)) {
+      counted.add(topic.id);
+      // The counts may have been read after this topic was made, and include it already.
+      if (topic.createdAt > channel.countedTo) channel.topics++;
+      state.newActivity?.push({topic, isNew: true});
+    } else state.newActivity?.push({topic, isNew: false});
     channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
   }
   if (topic.channel === state.slug) {
-    state.newTopics.push(topic);
+    state.newTopics?.push(topic);
     state.topics = toTop(state.topics, topic);
     seen[state.slug] = Date.now();
     store.set('vcu-seen', seen);
@@ -487,7 +517,7 @@ function addTopic(topic, isNew) {
 function addReply(reply) {
   if (reply.topicId !== state.topicId || state.replyIds.has(reply.id)) return;
   state.replyIds.add(reply.id);
-  state.newReplies.push(reply);
+  state.newReplies?.push(reply);
   if ($('thread').hidden) return;
   const scroller = $('thread-scroll');
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
@@ -523,7 +553,7 @@ try {
   const data = await api('channels');
   state.groups = data.groups;
   for (const group of data.groups) for (const channel of group.channels) {
-    state.channels.set(channel.slug, channel);
+    state.channels.set(channel.slug, Object.assign(channel, {countedTo: channel.lastAt}));
     if (firstVisit) seen[channel.slug] = Date.now();
   }
   $('topic-title').maxLength = data.limits.titleMax;

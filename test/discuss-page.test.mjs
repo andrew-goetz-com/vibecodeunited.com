@@ -52,7 +52,9 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   const document = Object.assign(new Node(), {getElementById: get, createElement: tag => new Node(tag)});
   // What the server would say now. A request is answered as of when it was made,
   // even when `hold` makes the answer arrive later.
-  const server = {topics: new Map([[1, topic(1)], [2, topic(2)]]), replies: []};
+  const server = {topics: new Map([[1, topic(1)], [2, topic(2)], [9, topic(9, {channel: 'lab'})]]), replies: []};
+  const visible = slug => [...server.topics.values()].filter(row => row.channel === slug && !row.hidden);
+  const channel = (slug, name) => ({slug, name, purpose: 'Talk', topics: visible(slug).length, lastAt: Math.max(0, ...visible(slug).map(row => row.lastAt))});
   const held = new Map(), posts = [], streams = [], timers = [];
   const answer = (route, body) => {
     if (body && route !== 'identity') {
@@ -61,10 +63,11 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
     }
     if (route === 'identity') return {code: body.key === keyA ? 'aaaaaaaa' : 'bbbbbbbb'};
     if (route === 'channels') return {
-      groups: [{name: 'Start', channels: [{slug: 'main', name: 'Main', purpose: 'Talk', topics: server.topics.size, lastAt: 1}]}],
+      groups: [{name: 'Start', channels: [channel('main', 'Main'), channel('lab', 'Lab')]}],
       limits: {titleMax: 140, bodyMax: 5000, authorMax: 40}
     };
-    if (route === 'channels/main/topics') return {topics: [...server.topics.values()].filter(row => !row.hidden)};
+    const list = /^channels\/(\w+)\/topics$/.exec(route);
+    if (list) return {topics: visible(list[1])};
     const id = Number(/^topics\/(\d+)$/.exec(route)[1]);
     return {topic: server.topics.get(id), replies: server.replies.filter(row => row.topicId === id)};
   };
@@ -92,9 +95,10 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
       return {ok: true, json: async () => data};
     }
   };
-  const page = await runInNewContext('(async () => {\n' + source + '\nreturn {go};\n})()', sandbox);
+  const page = await runInNewContext('(async () => {\n' + source + '\nreturn {go, state};\n})()', sandbox);
   await settle();
-  return {...page, get, server, posts, streams, timers, window,
+  return {...page, get, server, posts, streams, timers, window, location,
+    count: slug => get('channels').children.find(node => node.href === '/discuss/' + slug).children[1].textContent,
     thread: () => get('thread').textContent + ' ' + get('replies').textContent,
     saved: () => JSON.parse(stored.get('vcu-identity')),
     save: value => stored.set('vcu-identity', JSON.stringify(value)),
@@ -236,4 +240,84 @@ test('a change in another tab reaches the form, the shown code and the next post
   page.get('reply-form').data = {body: 'Hello'};
   await page.get('reply-form').fire('submit');
   assert.deepEqual(page.posts[0].body, {body: 'Hello', author: 'Robin', kind: 'agent', key: keyB});
+});
+
+for (const way of ['a link', 'the Back button']) {
+  test('opening a topic in another channel with ' + way + ' leaves the old one before the list arrives', async () => {
+    const page = await boot('/discuss/main/1');
+    const release = page.hold('channels/lab/topics');
+    if (way === 'a link') page.go('/discuss/lab/9');
+    else { page.location.pathname = '/discuss/lab/9'; page.window.fire('popstate'); }
+    await settle();
+    assert.equal(page.get('thread').hidden, true);
+    assert.equal(page.get('reply-form').hidden, true);
+    // Ctrl + Enter can still reach a form in the moment it is hidden.
+    page.get('reply-form').data = {body: 'Sent too early'};
+    await page.get('reply-form').fire('submit');
+    assert.deepEqual(page.posts, [], 'nothing is posted to either topic');
+    await release();
+    assert.match(page.thread(), /Body 9/);
+    assert.equal(page.get('reply-form').hidden, false);
+    await page.get('reply-form').fire('submit');
+    assert.deepEqual(page.posts.map(post => post.route), ['topics/9/replies']);
+  });
+}
+
+test('a topic is counted once, whether or not the counts being read include it', async () => {
+  const page = await boot('/discuss/main');
+  assert.equal(page.count('main'), '2');
+
+  const older = page.hold('channels');
+  page.streams[0].open();
+  await page.streams[0].say('topic', topic(20));
+  assert.equal(page.count('main'), '3');
+  page.server.topics.set(20, topic(20));
+  await older();
+  assert.equal(page.count('main'), '3', 'the counts were read before the topic');
+
+  page.server.topics.set(21, topic(21));
+  const newer = page.hold('channels');
+  page.streams[0].open();
+  await page.streams[0].say('topic', topic(21));
+  await newer();
+  assert.equal(page.count('main'), '4', 'the counts were read after the topic');
+
+  page.server.topics.set(22, topic(22));
+  page.streams[0].open();
+  await settle();
+  await page.streams[0].say('topic', topic(22));
+  assert.equal(page.count('main'), '5', 'the live event came after the counts that include it');
+  assert.equal(page.count('lab'), '1');
+});
+
+test('older counts cannot replace newer ones', async () => {
+  const page = await boot('/discuss/main');
+  const release = page.hold('channels');
+  page.streams[0].open();
+  page.server.topics.get(2).hidden = hidden;
+  await page.streams[0].say('moderation', {});
+  await settle();
+  assert.equal(page.count('main'), '1');
+  await release();
+  assert.equal(page.count('main'), '1');
+});
+
+test('a channel stays unread when a reply arrives while the counts are being read', async () => {
+  const page = await boot('/discuss/main');
+  const release = page.hold('channels');
+  page.streams[0].open();
+  const later = Date.now() + 1000;
+  await page.streams[0].say('reply', {reply: reply(1, 9, 'New here'), topic: topic(9, {channel: 'lab', lastAt: later, replies: 1})});
+  await release();
+  assert.equal(page.state.channels.get('lab').lastAt, later);
+});
+
+test('live posts are set aside only while an answer is on its way', async () => {
+  const page = await boot('/discuss/main/1');
+  await page.streams[0].open();
+  await settle();
+  await page.streams[0].say('topic', topic(30));
+  await page.streams[0].say('reply', {reply: reply(31, 1, 'Later'), topic: topic(1, {replies: 1})});
+  assert.match(page.thread(), /Later/);
+  assert.deepEqual([page.state.newTopics, page.state.newReplies, page.state.newActivity], [null, null, null]);
 });
