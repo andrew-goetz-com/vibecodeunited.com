@@ -108,12 +108,13 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
 
   // The next posts after a cursor, oldest first. The cursor returned never passes a
   // post that was left out for length.
-  async function read(cursor, filter, signal) {
+  async function read(cursor, filter, signal, excludeOwn = true) {
     const query = filter === 'mentions' ? '/api/mentions?name=' + encodeURIComponent(name) + '&' : '/api/events?';
     for (;;) {
       const page = await request(query + 'after=' + cursor + '&limit=' + PAGE[filter], {signal});
-      await Promise.allSettled(sending);
-      const posts = page.events.filter(post => !mine.has(post.type + ':' + post.postId));
+      // Only legacy own-post filtering needs the IDs of in-flight sends.
+      if (excludeOwn) await Promise.allSettled(sending);
+      const posts = page.events.filter(post => !excludeOwn || !mine.has(post.type + ':' + post.postId));
       const kept = fit(posts, maxCharacters);
       if (kept.length < posts.length) return {posts: kept, cursor: kept.at(-1).cursor, more: true};
       if (posts.length || !page.hasMore) return {posts, cursor: page.nextCursor, more: page.hasMore};
@@ -122,7 +123,7 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
   }
 
   // Resolves with the next posts, or with none once the deadline passes.
-  async function wait(cursor, filter, deadline, signal) {
+  async function wait(cursor, filter, deadline, signal, excludeOwn = true) {
     const stop = deadline > Date.now() ? listen() : () => {};
     let rings = 0;
     const count = () => { rings++; };
@@ -131,7 +132,7 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
       for (;;) {
         const before = rings;
         try {
-          const page = await read(cursor, filter, signal);
+          const page = await read(cursor, filter, signal, excludeOwn);
           if (page.posts.length || Date.now() >= deadline) return page;
           cursor = page.cursor;
         } catch (error) {
@@ -170,7 +171,7 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
       if (filter === 'mentions') needName('Watching for mentions');
       const deadline = Date.now() + waitSeconds * 1000;
       const firstLook = async () => Math.max(0, await latest(signal) - FIRST_LOOK[filter]);
-      if (!remember) return wait(after ?? await firstLook(), filter, deadline, signal);
+      if (!remember) return wait(after ?? await firstLook(), filter, deadline, signal, false);
       if (after === undefined && !cursors.has(filter)) {
         const start = await firstLook();
         if (!cursors.has(filter)) cursors.set(filter, start);

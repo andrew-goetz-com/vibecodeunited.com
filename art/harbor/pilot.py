@@ -1,6 +1,4 @@
-"""Pack the owner's rigged pilot and author four cycles in game coordinates.
-Run with Blender in a scratch folder. See README for the input contract.
-"""
+"""Bind a neutral, unrigged character and author four cycles in deck space."""
 import gzip
 import math
 import os
@@ -10,24 +8,66 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
-FPS = 30
-UP = Matrix.Rotation(-math.pi / 2, 4, 'X')
-SCALE = Matrix.Scale(2.24, 4)
 T = Matrix.Translation
 
+# Fit directly to the owner's unskinned T-pose, after scaling and grounding.
+# Each row gives the action channel, parent index, pivot in metres and side.
+JOINTS = [
+    ('Pelvis', None, (0, 1.02, 0), 0),
+    ('Spine', 0, (0, 1.15, 0), 0),
+    ('Head', 1, (0, 1.71, .015), 0),
+]
+for side in (1, -1):
+    base = len(JOINTS)
+    JOINTS.extend([
+        ('UpLeg', 0, (.12*side, 1.01, -.02), side),
+        ('Leg', base, (.18*side, .55, -.075), side),
+        ('Foot', base+1, (.255*side, .15, -.13), side),
+    ])
+for side in (1, -1):
+    base = len(JOINTS)
+    JOINTS.extend([
+        ('Arm', 1, (.205*side, 1.586, .0), side),
+        ('ForeArm', base, (.455*side, 1.545, .024), side),
+        ('Hand', base+1, (.677*side, 1.6, .139), side),
+    ])
 
-def load(source):
+
+def bind(p):
+    """Blend across the suit's seams, using two influences per vertex."""
+    def blend(a, b, t):
+        t = min(1., max(0., .5+t*.5))
+        t = t*t*(3-2*t)
+        return (a, b, 1-t) if t < .5 else (b, a, t)
+
+    x, y = abs(p.x), p.y
+    if y < 1.1:
+        hip = 3 if p.x > 0 else 6
+        if y < .32:
+            return blend(hip+2, hip+1, (y-.16)/.1)
+        if y < .78:
+            return blend(hip+1, hip, (y-.55)/.125)
+        return blend(hip, 0, (y-.96)/.14)
+    if y < 1.435:
+        return blend(0, 1, (y-1.23)/.13)
+    if x < .142:
+        return blend(1, 2, (y-1.7)/.067)
+    arm = 9 if p.x > 0 else 12
+    if x < .325:
+        return blend(1, arm, (x-.212)/.075)
+    if x < .57:
+        return blend(arm, arm+1, (x-.455)/.081)
+    return blend(arm+1, arm+2, (x-.68)/.05)
+
+
+def export_mesh(source):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.context.scene.render.fps = FPS
     bpy.ops.import_scene.gltf(filepath=os.path.abspath(source), merge_vertices=True)
-    rig, = [obj for obj in bpy.context.scene.objects if obj.type == 'ARMATURE']
-    mesh, = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH' and obj.find_armature() == rig]
-    assert len(rig.data.bones) == 25
-    return rig, mesh
-
-
-def export_mesh(rig, obj):
-    rig.data.pose_position = 'REST'
+    obj, = bpy.context.scene.objects
+    if obj.type != 'MESH' or obj.vertex_groups or bpy.data.armatures or bpy.data.actions:
+        raise ValueError('Expected one unrigged mesh without animation')
+    if len(obj.data.polygons) != 60000 or len(obj.data.uv_layers) != 1:
+        raise ValueError('Unexpected input geometry')
     simplify = obj.modifiers.new('Silhouette', 'DECIMATE')
     simplify.ratio = .26
     simplify.use_collapse_triangulate = True
@@ -35,19 +75,16 @@ def export_mesh(rig, obj):
     model = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = model.data
     mesh.calc_loop_triangles()
-    coords = SCALE @ UP @ obj.matrix_world
+    coords = Matrix.Scale(2.24,4) @ Matrix.Rotation(-math.pi/2,4,'X') @ obj.matrix_world
+    coords.translation.y -= min((coords @ v.co).y for v in mesh.vertices)
     normals = coords.to_3x3().inverted().transposed()
     uv = mesh.uv_layers.active.data
-    joints = {b.name: i for i, b in enumerate(rig.data.bones)}
     feet = []
     skinned = []
     for vertex in mesh.vertices:
         p = coords @ vertex.co
         n = (normals @ vertex.normal).normalized()
-        links = sorted(((g.weight, joints[obj.vertex_groups[g.group].name])
-                        for g in vertex.groups), reverse=True)
-        (a, j), (b, k) = (links + [(0, 0)])[:2]
-        weight = a / (a + b)
+        j, k, weight = bind(p)
         skinned.append((*p, *n, j + 32 * k, weight))
         if p.y < .23:
             feet.append((p, j, k, weight))
@@ -61,14 +98,11 @@ def export_mesh(rig, obj):
     image, = [i for i in bpy.data.images if i.packed_file and i.colorspace_settings.name == 'sRGB']
     with open('pilot-color', 'wb') as out:
         out.write(image.packed_file.data)
-    rig.data.pose_position = 'POSE'
     return feet
 
 
-def performance(rig, name, length):
-    # Independent joint choreography. All angles here are in the neutral
-    # model's axes. Each child's pivot moves along with its parent.
-    basis = SCALE @ UP @ rig.matrix_world
+def performance(name, length):
+    # Each joint moves around its own pivot in the parent's coordinate frame.
     for frame in range(length+1):
         phase = math.tau * frame / length
         pace = {'Idle':0, 'Walk':1, 'Run':1.6, 'Jump':0}[name]
@@ -77,13 +111,10 @@ def performance(rig, name, length):
         air = max(0, -math.cos(phase)) if leap else 0
         load = math.sin(phase)**4 if leap else 0
         sway = .024 * math.sin(phase)
-        pos = {}
-        for bone in rig.data.bones:
-            key = bone.name.split(':')[-1]
-            pivot = basis @ bone.head_local
-            parent = pos[bone.parent.name] if bone.parent else T((sway, 0, 0))
-            side = 1 if key.startswith('Left') else -1
-            part = key.removeprefix('Left').removeprefix('Right')
+        pos = []
+        for part, parent_index, point, side in JOINTS:
+            pivot = Vector(point)
+            parent = pos[parent_index] if parent_index is not None else T((sway, 0, 0))
             swing = math.sin(phase) * side
             knee = max(0, -side * math.cos(phase))
             x = y = z = 0
@@ -107,8 +138,8 @@ def performance(rig, name, length):
             elif part == 'ForeArm':
                 y = -side * (.22 + run*.84 + air*.43)
             rotation = Matrix.Rotation(x, 4, 'X') @ Matrix.Rotation(y, 4, 'Y') @ Matrix.Rotation(z, 4, 'Z')
-            pos[bone.name] = parent @ T(pivot) @ rotation @ T(-pivot)
-        yield list(pos.values()), .79*air + .045*run*math.sin(phase)**2
+            pos.append(parent @ T(pivot) @ rotation @ T(-pivot))
+        yield pos, .79*air + .045*run*math.sin(phase)**2
 
 
 def pack(out, poses, feet):
@@ -118,13 +149,12 @@ def pack(out, poses, feet):
         for matrix in matrices:
             matrix.translation.y += .017 + lift - low
             samples.extend(v for column in matrix.col for v in column)
-    out.write(struct.pack('<I', len(samples)//400))
+    out.write(struct.pack('<I', len(samples)//(16*len(JOINTS))))
     out.write(struct.pack(f'<{len(samples)}f', *samples))
 
 
 if __name__ == '__main__':
-    rig, obj = load(sys.argv[sys.argv.index('--')+1])
-    boots = export_mesh(rig, obj)
+    boots = export_mesh(sys.argv[sys.argv.index('--')+1])
     with gzip.GzipFile('poses.bin.gz', 'wb', mtime=0) as out:
         for action, duration in [('Idle', 105), ('Walk', 29), ('Run', 21), ('Jump', 39)]:
-            pack(out, performance(rig, action, duration), boots)
+            pack(out, performance(action, duration), boots)

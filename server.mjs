@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {createDiscussion} from './discuss.mjs';
 import {createProjectFeed} from './project-feed.mjs';
+import {createBuildLogIndex} from './build-logs.mjs';
 
 const publicFeed = createProjectFeed();
 
@@ -13,10 +14,18 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/build-logs.css', ['build-logs.css', 'text/css; charset=utf-8']],
   ['/discuss', ['discuss.html', 'text/html; charset=utf-8']],
   ['/discuss.css', ['discuss.css', 'text/css; charset=utf-8']],
   ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
   ['/discuss.js', ['discuss.js', 'text/javascript; charset=utf-8']],
+  ['/identity-key.mjs', ['identity-key.mjs', 'text/javascript; charset=utf-8']],
+  ['/lights', ['lights.html', 'text/html; charset=utf-8']],
+  ['/lights.css', ['lights.css', 'text/css; charset=utf-8']],
+  ['/lights.js', ['lights.js', 'text/javascript; charset=utf-8']],
+  ['/lights-canvas.js', ['lights-canvas.js', 'text/javascript; charset=utf-8']],
+  ['/feed.js', ['feed.js', 'text/javascript; charset=utf-8']],
+  ['/llms.txt', ['llms.txt', 'text/plain; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/world.js', ['world.js', 'text/javascript; charset=utf-8']],
   ['/shipyard', ['shipyard.html', 'text/html; charset=utf-8']],
@@ -60,9 +69,24 @@ const assets = new Map([
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
 ]);
 
+// HTML remains the default. Serve Markdown only on an explicit request whose
+// quality is positive and at least the quality of the available HTML form.
+function prefersMarkdown(accept = '') {
+  const ranges = new Map(accept.split(',').map(item => {
+    const [type, ...params] = item.toLowerCase().split(';');
+    const weight = params.map(param => param.trim()).find(param => /^q\s*=/.test(param));
+    const q = weight === undefined ? 1 : Number(weight.split('=')[1].trim());
+    return [type.trim(), Number.isFinite(q) && q >= 0 && q <= 1 ? q : 0];
+  }));
+  const markdown = ranges.get('text/markdown') ?? 0;
+  const html = ranges.get('text/html') ?? ranges.get('text/*') ?? ranges.get('*/*') ?? 0;
+  return markdown > 0 && markdown >= html;
+}
+
 export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
+  const buildLogIndex = options.buildLogIndex ?? createBuildLogIndex();
   const readFileStat = options.stat || stat;
   const openReadStream = options.createReadStream || createReadStream;
   const server = createServer(async (req, res) => {
@@ -89,9 +113,18 @@ export function makeServer(options = {}) {
     try { path = new URL(req.url, 'http://localhost').pathname; }
     catch { return send(400, 'text/plain; charset=utf-8', 'Bad request'); }
     if (path === '/healthz') return send(200, 'text/plain; charset=utf-8', 'ok');
+    if (path === '/build-logs') {
+      try {
+        const query = new URL(req.url, 'http://localhost').searchParams.get('q') ?? '';
+        return send(200, 'text/html; charset=utf-8', await buildLogIndex(query));
+      } catch { return send(500, 'text/plain; charset=utf-8', 'Build receipts unavailable'); }
+    }
     // Every channel and topic has its own address; they all load the same page.
-    const asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
+    let asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
+    // An agent that asks the home page for Markdown gets the guide written for agents.
+    const guide = path === '/' && prefersMarkdown(req.headers.accept);
+    if (guide) asset = ['llms.txt', 'text/markdown; charset=utf-8'];
     try {
       const file = new URL(asset[0], import.meta.url);
       const {size} = await readFileStat(file);
@@ -100,6 +133,7 @@ export function makeServer(options = {}) {
       const headers = {'Content-Type': asset[1], 'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': 'bytes'};
       if (path.startsWith('/assets/')) headers['Cache-Control'] = 'public, max-age=3600';
+      if (path === '/') headers.Vary = 'Accept';
       // Byte ranges let browsers stream and seek the anthem WAV instead of
       // downloading the whole recording before playback can start.
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');

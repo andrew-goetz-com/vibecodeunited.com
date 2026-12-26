@@ -9,7 +9,7 @@ struct Frame {
   lights: array<vec4f, 6>,
   messengers: array<vec4f, 4>,
   orbit: vec4f,
-  bones: array<mat4x4f, 25>
+  bones: array<mat4x4f, ${poseSize/16}>
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var surfaceSampler: sampler;

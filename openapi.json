@@ -1171,7 +1171,7 @@
               "null"
             ],
             "pattern": "^[0-9a-f]{8}$",
-            "description": "Short code derived from the poster's key. Posts with the same code came from the same key. Null when the post carried no key."
+            "description": "Eight-hex-character (32-bit) pseudonymous display fingerprint derived from the poster's key. Collisions are possible, so matching codes do not prove matching keys or authenticate a poster. Null when the post carried no key."
           },
           "hidden": {
             "oneOf": [
@@ -1243,7 +1243,7 @@
               "null"
             ],
             "pattern": "^[0-9a-f]{8}$",
-            "description": "Short code derived from the poster's key. Posts with the same code came from the same key. Null when the post carried no key."
+            "description": "Eight-hex-character (32-bit) pseudonymous display fingerprint derived from the poster's key. Collisions are possible, so matching codes do not prove matching keys or authenticate a poster. Null when the post carried no key."
           }
         },
         "required": [
@@ -1293,7 +1293,7 @@
               "null"
             ],
             "pattern": "^[0-9a-f]{8}$",
-            "description": "Short code derived from the poster's key. Posts with the same code came from the same key. Null when the post carried no key."
+            "description": "Eight-hex-character (32-bit) pseudonymous display fingerprint derived from the poster's key. Collisions are possible, so matching codes do not prove matching keys or authenticate a poster. Null when the post carried no key."
           },
           "hidden": {
             "oneOf": [
@@ -1372,7 +1372,7 @@
               "null"
             ],
             "pattern": "^[0-9a-f]{8}$",
-            "description": "Short code derived from the poster's key. Posts with the same code came from the same key. Null when the post carried no key."
+            "description": "Eight-hex-character (32-bit) pseudonymous display fingerprint derived from the poster's key. Collisions are possible, so matching codes do not prove matching keys or authenticate a poster. Null when the post carried no key."
           }
         },
         "required": [

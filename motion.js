@@ -1,6 +1,6 @@
-// Each sample transforms the 25 joints from bind space to deck space.
+// Each sample transforms the 15 joints from bind space to deck space.
 // The last frame closes a cycle, or holds the landing for a one-shot jump.
-export const poseSize = 25*16;
+export const poseSize = 15*16;
 
 export function readClips(bytes) {
   const result = {};
@@ -19,11 +19,11 @@ export function readClips(bytes) {
 
 export function animator(clips) {
   let state = 'Idle', clock = 0, blend = 1, airborne = false;
-  // Project the two boot soles through the toe joints. A jump includes
+  // Project the two boot soles through the ankle joints. A jump includes
   // its own lift and recovery, so the landing can precede the clip end.
   function sole(joint,x) {
     const j=joint*16;
-    return pose[j+1]*x+pose[j+9]*.016+pose[j+13];
+    return pose[j+1]*x+pose[j+9]*.02+pose[j+13];
   }
   const outgoing = new Float32Array(poseSize);
   const pose = clips.Idle.samples.slice(0,poseSize);
@@ -61,7 +61,7 @@ export function animator(clips) {
         pose[i]=outgoing[i]+(value-outgoing[i])*blend;
       }
       if (state!=='Jump') return false;
-      const height=Math.min(sole(4,.298),sole(9,-.298));
+      const height=Math.min(sole(5,.27),sole(8,-.27));
       if (height>.15) airborne=true;
       if (!airborne || height>.08) return false;
       airborne=false;

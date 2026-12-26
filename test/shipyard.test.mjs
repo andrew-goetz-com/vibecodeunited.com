@@ -5,7 +5,7 @@ import {gunzipSync} from 'node:zlib';
 import {makeServer} from '../server.mjs';
 import {walkable} from '../district.js';
 import {stations} from '../dock.js';
-import {animator, readClips} from '../motion.js';
+import {poseSize, readClips} from '../motion.js';
 
 test('Shipyard serves both modes and only their explicit public files', async t => {
   const server = makeServer().listen(0,'127.0.0.1');
@@ -47,7 +47,7 @@ test('Shipyard serves both modes and only their explicit public files', async t 
     if (name!=='pilot') continue;
     for(let i=0;i<mesh.length;i+=10) {
       const pair=mesh[i+8], weight=mesh[i+9];
-      assert.ok(Number.isInteger(pair) && pair>=0 && pair%32<25 && pair<25*32);
+      assert.ok(Number.isInteger(pair) && pair>=0 && pair%32<poseSize/16 && pair<(poseSize/16)*32);
       assert.ok(weight>=.5 && weight<=1);
     }
   }

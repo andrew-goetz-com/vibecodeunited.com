@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {coalesceReads} from '../crew.js';
+import {createIdentityKeyFlow} from '../identity-key.mjs';
 
 // Run the same controller as both views, with controllable request completion.
 class Element {
@@ -20,7 +21,8 @@ class Element {
   focus() {}
 }
 
-const source = readFileSync(new URL('../crew.js',import.meta.url),'utf8').replace(/^export /gm,'');
+const source = readFileSync(new URL('../crew.js',import.meta.url),'utf8')
+  .replace(/^import .*$/gm,'').replace(/^export /gm,'');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const delay = list => new Promise((resolve,reject) => list.push({resolve,reject}));
 const storage = () => {
@@ -58,7 +60,7 @@ function panel(sessionStorage = storage(), lookup = () => Response.json({code:'1
     return requests.read(Number(path.split('/').at(-1)));
   }
   const mount = runInNewContext(source + '\nmountCrew', {
-    document, window, Option:Element, localStorage, sessionStorage, fetch, crypto, URL, AbortSignal, AbortController
+    createIdentityKeyFlow, document, window, Option:Element, localStorage, sessionStorage, fetch, crypto, URL, AbortSignal, AbortController
   });
   const api = mount(root, {onChange: id => changes.push(id)});
   const [nav, , stream, form] = root.children;
@@ -222,6 +224,33 @@ test('an unavailable code can be retried without losing the draft or author key'
   assert.match(ui.identity.textContent, /1234abcd/);
   assert.equal(keys[0], keys[1]);
   assert.equal(ui.input.value,'in progress');
+});
+
+test('restoring a page adopts the current Discuss key immediately and rejects invalid code responses', async () => {
+  const lookups = [];
+  const ui = panel(storage(), () => delay(lookups));
+  await ui.api.topic(1);
+  lookups[0].resolve(Response.json({code:'deadbeef'}));
+  await settle();
+  const key = 'changed-while-page-was-away';
+  ui.localStorage.setItem('vcu-identity',JSON.stringify({key,name:'Lee',kind:'agent'}));
+  ui.window.pageshow();
+  ui.window.pageshow();
+  assert.equal(lookups.length,2);
+  assert.match(ui.identity.textContent,/checking/);
+  assert.doesNotMatch(ui.identity.textContent,/deadbeef/);
+  ui.write('Hello');
+  await ui.submit();
+  assert.equal(ui.calls[0].post.key,key);
+  assert.equal(ui.calls[0].post.author,'Lee');
+  lookups[1].resolve(Response.json({code:'1234abcd'},{status:500}));
+  await settle();
+  assert.match(ui.identity.textContent,/unavailable/);
+  ui.identity.querySelector('button').onclick();
+  lookups[2].resolve(Response.json({code:key}));
+  await settle();
+  assert.match(ui.identity.textContent,/unavailable/);
+  assert.ok(!ui.identity.textContent.includes(key));
 });
 
 test('bylines distinguish same-name posters and only plain HTTP(S) URLs become links', async () => {

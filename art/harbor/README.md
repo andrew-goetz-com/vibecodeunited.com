@@ -34,7 +34,7 @@ These original meshes share the astrolabe's packed layout. Run the examples from
 | Writing desk | 4,150 | `furniture:workstation`, `furniture`, `workstation` |
 | Brass owl | 11,168 | `robot:owl`, `robot`, `owl` |
 | Lantern maple | 14,954 | `tree:maple`, `tree`, `maple` |
-| Sable | 15,599 | `humanoid:pilot`, `humanoid`, `pilot` |
+| Sable | 15,598 | `humanoid:pilot`, `humanoid`, `pilot` |
 | Flint | 12,900 | `humanoid:engineer`, `humanoid`, `engineer` |
 
 ```sh
@@ -46,7 +46,7 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P art/harb
 
 ### Character processing
 
-The two original character GLBs are owner-supplied offline inputs. The site includes the resulting game assets. The character scripts require those inputs to reproduce the exact geometry. Run the following from a scratch folder with `$repo` set as above. Use the neutral rigged pilot and unposed engineer, each with one textured mesh. The pilot script builds the four motions from joint pivots and its own equations. It reads no animation tracks.
+The two original character GLBs are owner-supplied offline inputs. The site includes the resulting game assets. The character scripts require those inputs to reproduce the exact geometry. Run the following from a scratch folder with `$repo` set as above. Both inputs must be neutral, unrigged meshes with one texture set each. The script defines all pivots in deck space and computes paired joint influences directly from each vertex position. The 15 transforms describe the pelvis, torso, head and two chains of three joints for each pair of limbs.
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P "$repo/art/harbor/pilot.py" -- sable.glb
@@ -56,6 +56,15 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P "$repo/a
 
 Characters store UV coordinates in floats 7 and 8. Sable's last two floats hold the pair of joint indices as `a + 32*b` and the normalized influence of joint a. Flint uses a fixed reading pose with a shader for head movement and breathing. Both color maps use `texture:humanoid`, `texture`, `humanoid`.
 
-`poses.bin.gz` contains Idle, Walk, Run and Jump in that order, sampled at 30 Hz. Each starts with a little-endian unsigned 32-bit sample count. A sample holds 25 column-major 4×4 float matrices in deck space. The jump contains its vertical travel. The controller watches the boot joints for ground contact before the final recovery frame. Categories are `animation:locomotion`, `animation`, `locomotion`.
+`poses.bin.gz` contains Idle, Walk, Run and Jump in that order, sampled at 30 Hz. Each starts with a little-endian unsigned 32-bit sample count. A sample holds 15 column-major 4×4 float matrices in deck space. The jump contains its vertical travel. The controller watches the boot joints for ground contact before the final recovery frame. Categories are `animation:locomotion`, `animation`, `locomotion`.
 
-See [site permissions](../../ASSETS.md#shipyard--iteration-1) for the source artwork and use of the auto-rig. The renderer depends only on the compressed buffers and WebP textures.
+Source identity and reproducibility, SHA-256 with Blender 5.3.0 on Windows
+
+| File | SHA-256 |
+| --- | --- |
+| Input `sable.glb`, before any rigging | `b393479df0827018478e7290efceb22d10784b4ce84bf3b011042861a2be259e` |
+| Input `flint.glb` | `6fb6cb34a3abe432e75e3d10a3efb982cd29d9c242b3250555160c06798b4e23` |
+| Output `pilot.bin.gz` | `a5a9791bfab48f978b984e37fa933c41feb9fae3313ab1488d7d031a76cb9d59` |
+| Output `poses.bin.gz` | `3e9a7f4231fabe108011c0505aec5a501f0600748558f5da4e49c2edde557fc2` |
+
+See [site permissions](../../ASSETS.md#shipyard--iteration-1) for the source artwork and original rig. The renderer depends only on the compressed buffers and WebP textures.

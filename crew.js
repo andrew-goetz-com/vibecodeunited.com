@@ -1,5 +1,6 @@
 // World and Code keep one mounted forum. Only local drafts and reading positions
 // survive a reload. Post text is always read from the moderated API.
+import {createIdentityKeyFlow} from './identity-key.mjs';
 
 // Give each view an independent queue. Normal updates cannot starve the current
 // read. Navigation, moderation and local sends invalidate it immediately.
@@ -174,33 +175,38 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
   root.replaceChildren(nav, status, stream, form);
 
   const identity = identityStore();
-  let person, lookupKey, generation = 0;
+  let person, lookupKey;
   let channel = recall('channel') || 'main';
   let view, id, draftKey, positionKey;
   let channels, ready = false, signature, url, focusAfterRefresh;
   const sending = new Set();
-  async function showCode(key) {
-    if (key === lookupKey) return;
-    lookupKey = key;
-    const ticket = ++generation;
-    retryCode.hidden = true;
-    marker.textContent = 'checking…';
-    let code;
-    try {
+  // Discuss selects keys. Here we only display the current key's code, using
+  // the same generation guard for out-of-order successes and failures.
+  const identityKeyFlow = createIdentityKeyFlow({
+    async lookup(key) {
       const response = await fetch('/api/identity', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key}),
         signal:AbortSignal.timeout(10000), redirect:'error'
       });
-      if (response.ok) {
-        const data = await response.json();
-        if (typeof data.code === 'string' && /^[0-9a-f]{8}$/.test(data.code)) code = data.code;
-      }
-    } catch { /* A missing display code must not disable posting. */ }
-    // Also check storage: a lookup can finish before a cross-tab event arrives.
-    if (ticket !== generation) return;
-    if (identity.read().key !== key) return readIdentity();
-    marker.textContent = code || 'unavailable';
-    retryCode.hidden = Boolean(code);
+      if (!response.ok) throw Error('Identity lookup failed');
+      const {code} = await response.json();
+      if (typeof code !== 'string' || !/^[0-9a-f]{8}$/.test(code)) throw Error('Invalid identity code');
+      return {code};
+    },
+    onCode(code) {
+      // A lookup can finish before a cross-tab storage event arrives.
+      if (identity.read().key !== lookupKey) return readIdentity();
+      marker.textContent = code;
+      retryCode.hidden = code !== 'unavailable';
+    },
+    onError() { /* The shared flow already reports 'unavailable'. Posting still works. */ }
+  });
+  function showCode(key) {
+    if (key === lookupKey) return;
+    lookupKey = key;
+    retryCode.hidden = true;
+    marker.textContent = 'checking…';
+    return identityKeyFlow.show(key);
   }
   function readIdentity() {
     person = identity.read();
