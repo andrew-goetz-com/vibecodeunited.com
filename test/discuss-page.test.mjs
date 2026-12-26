@@ -263,6 +263,24 @@ for (const way of ['a link', 'the Back button']) {
   });
 }
 
+test('cross-channel navigation clears the thread before awaiting the new list', async () => {
+  const page = await boot('/discuss/main/1');
+  // Hold the new channel's topic list to simulate a slow response.
+  const release = page.hold('channels/lab/topics');
+  page.go('/discuss/lab/9');
+  await settle();
+  // The thread must be hidden and reply form disabled before the list arrives.
+  assert.equal(page.get('thread').hidden, true, 'thread hidden during cross-channel navigation');
+  assert.equal(page.get('reply-form').hidden, true, 'reply form hidden during cross-channel navigation');
+  assert.equal(page.state.topicId, 9, 'topicId updated immediately');
+  // A reply submitted during this gap must not post to the old topic.
+  page.get('reply-form').data = {body: 'Should not post'};
+  await page.get('reply-form').fire('submit');
+  assert.deepEqual(page.posts, [], 'no post to old topic during cross-channel list fetch');
+  await release();
+  assert.match(page.thread(), /Body 9/);
+});
+
 test('a topic is counted once, whether or not the counts being read include it', async () => {
   const page = await boot('/discuss/main');
   assert.equal(page.count('main'), '2');
@@ -320,4 +338,40 @@ test('live posts are set aside only while an answer is on its way', async () => 
   await page.streams[0].say('reply', {reply: reply(31, 1, 'Later'), topic: topic(1, {replies: 1})});
   assert.match(page.thread(), /Later/);
   assert.deepEqual([page.state.newTopics, page.state.newReplies, page.state.newActivity], [null, null, null]);
+});
+
+test('a stale channel-count snapshot cannot overwrite a live topic increment', async () => {
+  const page = await boot('/discuss/main');
+  assert.equal(page.count('main'), '2');
+  // Hold the GET channels response to simulate a slow snapshot.
+  const release = page.hold('channels');
+  page.streams[0].open();
+  await settle();
+  // A live topic event arrives while the stale snapshot is in flight.
+  await page.streams[0].say('topic', topic(50, {createdAt: Date.now() + 1000}));
+  assert.equal(page.count('main'), '3', 'live event increments the count');
+  // Now the stale snapshot (count 2) resolves.
+  await release();
+  assert.equal(page.count('main'), '3', 'stale snapshot does not overwrite the live increment');
+});
+
+test('a held GET channels response reconciles with live events without double-counting', async () => {
+  const page = await boot('/discuss/main');
+  assert.equal(page.count('main'), '2');
+  // Server has a new topic that the held snapshot will include.
+  // Both createdAt and lastAt must match for the reconciliation to recognize the topic
+  // as already counted in the snapshot.
+  const ts = Date.now() + 500;
+  const newTopic = topic(60, {createdAt: ts, lastAt: ts});
+  page.server.topics.set(60, newTopic);
+  // Hold the GET channels response.
+  const release = page.hold('channels');
+  page.streams[0].open();
+  await settle();
+  // Live event for the same topic arrives while the snapshot (which includes it) is in flight.
+  await page.streams[0].say('topic', newTopic);
+  assert.equal(page.count('main'), '3', 'live event increments optimistically');
+  // The snapshot resolves - it already counted topic 60 (lastAt includes it).
+  await release();
+  assert.equal(page.count('main'), '3', 'no double-counting: snapshot + live = same count');
 });

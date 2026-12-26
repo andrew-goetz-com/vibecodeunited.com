@@ -253,6 +253,7 @@ async function readCounts() {
   state.newActivity = [];
   let data = null;
   try { data = await api('channels'); } catch {}
+  // Drop stale responses: a newer read has started since this one began.
   if (read !== countReads) return;
   const activity = state.newActivity;
   state.newActivity = null;
@@ -281,8 +282,9 @@ async function show(again = false) {
   const channel = state.channels.get(slug);
   const topicId = channel && Number(id) || null;
   // Leave the previous topic at once, before anything is read, so that its reply box
-  // is never shown under another address.
-  if (topicId !== state.topicId) {
+  // is never shown under another address. Clear the thread and disable posting
+  // synchronously when the channel or topic changes, before any list await.
+  if (slug !== state.slug || topicId !== state.topicId) {
     state.topicId = topicId;
     clearThread(topicId ? 'Loading topic…' : undefined);
   }
