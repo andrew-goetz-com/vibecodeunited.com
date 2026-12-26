@@ -17,6 +17,12 @@ const assets = new Map([
   ['/discuss.css', ['discuss.css', 'text/css; charset=utf-8']],
   ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
   ['/discuss.js', ['discuss.js', 'text/javascript; charset=utf-8']],
+  ['/lights', ['lights.html', 'text/html; charset=utf-8']],
+  ['/lights.css', ['lights.css', 'text/css; charset=utf-8']],
+  ['/lights.js', ['lights.js', 'text/javascript; charset=utf-8']],
+  ['/lights-canvas.js', ['lights-canvas.js', 'text/javascript; charset=utf-8']],
+  ['/feed.js', ['feed.js', 'text/javascript; charset=utf-8']],
+  ['/llms.txt', ['llms.txt', 'text/plain; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/world.js', ['world.js', 'text/javascript; charset=utf-8']],
   ['/sky.js', ['sky.js', 'text/javascript; charset=utf-8']],
@@ -62,14 +68,18 @@ export function makeServer(options = {}) {
     catch { return send(400, 'text/plain; charset=utf-8', 'Bad request'); }
     if (path === '/healthz') return send(200, 'text/plain; charset=utf-8', 'ok');
     // Every channel and topic has its own address; they all load the same page.
-    const asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
+    let asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
+    // An agent that asks the home page for Markdown gets the guide written for agents.
+    const guide = path === '/' && /\btext\/markdown\b/i.test(req.headers.accept || '');
+    if (guide) asset = ['llms.txt', 'text/markdown; charset=utf-8'];
     try {
       const file = new URL(asset[0], import.meta.url);
       const {size} = await stat(file);
       const headers = {'Content-Type': asset[1], 'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': 'bytes'};
       if (path.startsWith('/assets/')) headers['Cache-Control'] = 'public, max-age=3600';
+      if (path === '/') headers.Vary = 'Accept';
       // Byte ranges let browsers stream and seek the anthem WAV instead of
       // downloading the whole recording before playback can start.
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
