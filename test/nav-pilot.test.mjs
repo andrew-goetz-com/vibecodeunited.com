@@ -33,7 +33,7 @@ test('continuous navigation pilot: shared assets and routes (Issue #35)', async 
     assert.match(html, /class="[^"]*masthead[^"]*"/);
     assert.match(html, /class="[^"]*brand[^"]*"/);
     assert.match(html, /href="\/discuss"/);
-    assert.match(html, /href="\/"/);
+    assert.match(html, /href="#home"/);
     assert.match(html, /aria-label="Main navigation"/);
   });
 
@@ -102,5 +102,27 @@ test('continuous navigation pilot: shared assets and routes (Issue #35)', async 
     const discussTheme = discuss.match(/<meta name="theme-color" content="([^"]+)">/);
     assert.ok(homeTheme && discussTheme);
     assert.equal(homeTheme[1], discussTheme[1], 'theme colors should match');
+  });
+
+  await t.test('home page brand and World link use same-document anchor #home', async () => {
+    const html = await (await fetch(base + '/')).text();
+    assert.match(html, /class="brand"[^>]*href="#home"/, 'brand should link to #home');
+    assert.match(html, /aria-current="page"[^>]*href="#home"|href="#home"[^>]*aria-current="page"/, 'World link should use #home');
+  });
+
+  await t.test('discuss page skip link target has tabindex for keyboard focus', async () => {
+    const html = await (await fetch(base + '/discuss')).text();
+    assert.match(html, /id="app"[^>]*tabindex="-1"|tabindex="-1"[^>]*id="app"/, 'skip link target should have tabindex');
+  });
+
+  await t.test('discuss page brand wordmark is in a span for responsive hiding', async () => {
+    const html = await (await fetch(base + '/discuss')).text();
+    assert.match(html, /class="brand"[^>]*><img[^>]*><span>VibeCodeUnited<\/span><\/a>/, 'wordmark should be wrapped in span');
+  });
+
+  await t.test('view-transition-name for brand is scoped to header only', async () => {
+    const css = await (await fetch(base + '/styles.css')).text();
+    assert.match(css, /\.masthead\s+\.brand.*view-transition-name:\s*vcu-brand/, 'masthead brand should have view-transition-name');
+    assert.match(css, /\.d-top\s+\.brand.*view-transition-name:\s*vcu-brand/, 'd-top brand should have view-transition-name');
   });
 });

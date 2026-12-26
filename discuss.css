@@ -111,7 +111,7 @@ body.d{display:flex;flex-direction:column;overflow:hidden;--muted:#8fa3b1;--acce
 .d-top .brand{font-size:.97rem;gap:5px}
 }
 @media(max-width:380px){
-.d-top .brand>:last-child{display:none}
+.d-top .brand>span{display:none}
 }
 
 .d-topic-list:empty{display:none}

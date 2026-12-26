@@ -402,9 +402,10 @@ html:has(dialog[open]) { overflow: hidden }
    Only supported browsers opt in; others get normal navigation. */
 @view-transition { navigation: auto }
 
-/* Shared landmarks persist across page navigations. */
+/* Shared landmarks persist across page navigations.
+   Scope brand to header only to avoid duplicate names (intro also has .brand). */
 .masthead, .d-top { view-transition-name: vcu-header }
-.brand { view-transition-name: vcu-brand }
+.masthead .brand, .d-top .brand { view-transition-name: vcu-brand }
 
 /* Destination-specific transition styles. Home fades up from depth; Discuss slides in. */
 ::view-transition-old(root) { animation: vt-fade-out .22s ease-out }
