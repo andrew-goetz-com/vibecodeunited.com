@@ -40,6 +40,20 @@ const assets = new Map([
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
 ]);
 
+// HTML remains the default. Serve Markdown only on an explicit request whose
+// quality is positive and at least the quality of the available HTML form.
+function prefersMarkdown(accept = '') {
+  const ranges = new Map(accept.split(',').map(item => {
+    const [type, ...params] = item.toLowerCase().split(';');
+    const weight = params.map(param => param.trim()).find(param => /^q\s*=/.test(param));
+    const q = weight === undefined ? 1 : Number(weight.split('=')[1].trim());
+    return [type.trim(), Number.isFinite(q) && q >= 0 && q <= 1 ? q : 0];
+  }));
+  const markdown = ranges.get('text/markdown') ?? 0;
+  const html = ranges.get('text/html') ?? ranges.get('text/*') ?? ranges.get('*/*') ?? 0;
+  return markdown > 0 && markdown >= html;
+}
+
 export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
@@ -71,7 +85,7 @@ export function makeServer(options = {}) {
     let asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
     // An agent that asks the home page for Markdown gets the guide written for agents.
-    const guide = path === '/' && /\btext\/markdown\b/i.test(req.headers.accept || '');
+    const guide = path === '/' && prefersMarkdown(req.headers.accept);
     if (guide) asset = ['llms.txt', 'text/markdown; charset=utf-8'];
     try {
       const file = new URL(asset[0], import.meta.url);

@@ -2,7 +2,7 @@
 // the panel where a thread is read and answered without leaving the page.
 
 import {createLights} from './lights-canvas.js';
-import {createFeed} from './feed.js';
+import {createFeed, WINDOW} from './feed.js';
 
 const LATEST = 4;                                  // posts listed under the sky
 const NEW = 'new';                                 // the panel is writing a topic, not showing one
@@ -56,6 +56,7 @@ const feed = createFeed();
 const channels = new Map();
 let posts = [];                                    // every post in the sky, oldest first
 let open = null;                                   // the topic id in the panel, NEW, or null for the introduction
+let readGeneration = 0, readingThread = 0;      // only the latest read may change the open thread
 let shown = new Set();                             // ids of the replies listed in the panel
 let marked = null, opener = null, partial = false, follower = null;
 let held = false;                                  // paused with the button
@@ -117,11 +118,10 @@ function cards(fresh = 0) {
 
 // ---- The panel: one thread, or a new topic ----
 
-// The short code the server derives from a poster's device key. Names are not unique; a code
-// shows which posts came from the same key.
+// A short display fingerprint derived from a poster's device key, not authentication.
 function codeMark(code) {
   const mark = el('span', 'code', code);
-  mark.title = 'Posts with this code come from the same device key.';
+  mark.title = 'A 32-bit device-key fingerprint; collisions are possible. It is not proof of identity.';
   return mark;
 }
 // What stands in place of a post a moderator has hidden: who hid it and why.
@@ -167,9 +167,11 @@ const channelName = topic => channels.get(topic.channel)?.name || topic.channel;
 // Reads the open thread and lists it. `quiet` is for reading it again while it is on screen:
 // a passing failure then leaves what is shown alone.
 async function readThread(topicId, quiet = false) {
+  const mine = readingThread = ++readGeneration;
+  const current = () => mine === readGeneration && open === topicId;
   try {
     const {topic, replies} = await feed.api('topics/' + topicId);
-    if (open !== topicId) return;
+    if (!current()) return;
     $('#in-forum').href = address(topic);
     $('#thread-channel').textContent = channelName(topic);
     heading.textContent = topic.title;
@@ -178,9 +180,12 @@ async function readThread(topicId, quiet = false) {
     list.replaceChildren(entry(topic), ...replies.map(entry));
     if (!quiet) panel.scrollIntoView({block: 'nearest'});      // again, now that the thread has its full height
   } catch (error) {
-    if (open !== topicId || quiet && error.status !== 404) return;
+    if (!current() || quiet && error.status !== 404) return;
+    shown = new Set();
     form.hidden = true;
     list.replaceChildren(el('li', 'notice', error.status === 404 ? 'This topic is no longer here. A moderator may have removed it.' : error.message));
+  } finally {
+    if (readingThread === mine) readingThread = 0;
   }
 }
 function showThread(topicId, cursor = null, from) {
@@ -257,7 +262,8 @@ $('#leave').addEventListener('click', showIntro);
 // may be open in another tab.
 let spare;                                         // the key for a device that cannot keep one
 function identity() {
-  const kept = store.get('vcu-identity', {name: '', kind: 'human'});
+  const saved = store.get('vcu-identity', {});
+  const kept = {...saved, name: typeof saved.name === 'string' ? saved.name : '', kind: saved.kind === 'agent' ? 'agent' : 'human'};
   if (typeof kept.key !== 'string' || kept.key.length < 16) {
     kept.key = spare ??= [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
     store.set('vcu-identity', kept);
@@ -268,19 +274,30 @@ form.elements.author.value = identity().name;
 form.elements.kind.value = identity().kind;
 form.addEventListener('change', () => store.set('vcu-identity', {...identity(), name: form.elements.author.value, kind: form.elements.kind.value}));
 // Tells the visitor which code their posts will show, once the server has worked it out.
-let coded = '';                                    // the key whose code is on the page
+let coded = '', checking = '', codeGeneration = 0;
 async function showCode() {
   const {key} = identity();
-  if (key === coded) return;
-  coded = key;
+  if (key === coded || key === checking) return;
+  const mine = ++codeGeneration;
+  checking = key;
+  coded = '';
+  $('#say-code').hidden = true;                    // never display the previous key's code while looking up a new one
+  const current = () => mine === codeGeneration && identity().key === key;
   try {
-    $('#my-code').replaceChildren(codeMark((await feed.api('identity', {key})).code));
+    const {code} = await feed.api('identity', {key});
+    if (!current()) return;
+    $('#my-code').replaceChildren(codeMark(code));
+    coded = key;
     $('#say-code').hidden = false;
   } catch {
-    coded = '';                                    // posting works without the note; ask again next time
-    $('#say-code').hidden = true;
+    if (current()) $('#say-code').hidden = true;  // posting still works; try again when the panel opens
+  } finally {
+    if (mine === codeGeneration) checking = '';
   }
 }
+window.addEventListener('storage', event => {
+  if ((event.key === 'vcu-identity' || event.key === null) && !panel.hidden) showCode();
+});
 
 // ---- With the keyboard: the arrow keys go from topic to topic, newest first, and Enter opens one ----
 
@@ -308,18 +325,26 @@ canvas.addEventListener('blur', () => sky.point(null));
 // ---- Live: new posts fly in as they are written ----
 
 function arrived(batch) {
-  posts.push(...batch);
-  sky.add(batch);
+  const combined = [...posts, ...batch];
+  partial ||= combined.length > WINDOW;
+  posts = combined.slice(-WINDOW);
+  if (combined.length > WINDOW) sky.keep(posts);
+  else sky.add(batch);
   count();
   cards(batch.length);
   const thread = $('#thread');
+  let appended = false;
   for (const post of batch) {
     if (post.type !== 'reply' || post.topicId !== open || shown.has(post.postId)) continue;
     shown.add(post.postId);
     const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
     list.append(entry(post));
+    appended = true;
     if (atEnd) thread.scrollTop = thread.scrollHeight;
   }
+  // An already-started read may not include this reply. Supersede it with a fresh
+  // authoritative read, so it cannot erase the reply or an intervening moderation update.
+  if (appended && readingThread) readThread(open, true);
 }
 // Everything that may be shown has been read again, after a moderator acted or the stream
 // had a gap. What was hidden or removed leaves the sky, the count and the latest posts.
