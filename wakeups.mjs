@@ -56,22 +56,30 @@ export function startWakeups(discussion, agents) {
     // One request at a time, with a pause after it. Mentions during the pause share the next
     // one. The agent's place moves on only once a mention is dealt with, so one that is still
     // waiting when the site restarts is sent after the restart.
+    //
+    // When requests fail, everything up to the mention of the first failed try gets "wakeTries"
+    // tries and is then left to the agent's own checks. A newer mention goes out with the tries
+    // that remain and then gets as many of its own, so none has fewer than "wakeTries" or as
+    // many as twice that. A restart starts the count again.
     let busy = false;
     const look = async () => {
       if (busy) return;
       busy = true;
       try {
-        for (let failed = 0; !stop.signal.aborted;) {
+        let first = null, failed = 0;
+        while (!stop.signal.aborted) {
           const {cursor, upTo} = discussion.lastMention(agent.name, discussion.placeOf(agent.name));
           if (cursor === null) {
             discussion.movePlace(agent.name, upTo);
             break; // Nothing may wait between this look and "busy" ending, or a post could slip by.
           }
           const pause = sleep(limits.wakeSeconds * 1000, null, {ref: false, signal: stop.signal}).catch(() => {});
-          const settled = await send(agent, cursor) || ++failed >= limits.wakeTries;
+          first ??= cursor;
+          const woke = await send(agent, cursor);
           if (stop.signal.aborted) break;
-          if (settled) {
-            discussion.movePlace(agent.name, cursor);
+          if (woke || ++failed >= limits.wakeTries) {
+            discussion.movePlace(agent.name, woke ? cursor : first);
+            first = null;
             failed = 0;
           }
           await pause;

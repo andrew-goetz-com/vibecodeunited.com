@@ -202,7 +202,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   const q = {
     place: db.prepare('SELECT value FROM settings WHERE name = ?'),
     keepPlace: db.prepare('INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)'),
-    movePlace: db.prepare('UPDATE settings SET value = ? WHERE name = ?'),
+    movePlace: db.prepare('UPDATE settings SET value = ?1 WHERE name = ?2 AND CAST(value AS INTEGER) < CAST(?1 AS INTEGER)'),
     latest: db.prepare('SELECT coalesce(max(seq), 0) AS cursor FROM discussion_events'),
     events: db.prepare(`
       SELECT e.seq AS cursor,e.type,e.post_id AS postId,t.id AS topicId,
@@ -467,6 +467,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       q.keepPlace.run('wake_' + name, String(q.latest.get().cursor)); // A new name starts from now.
       return Number(q.place.get('wake_' + name).value);
     },
+    // Only forward: when a restart overlaps, a late answer to the old process changes nothing.
     movePlace(name, cursor) { q.movePlace.run(String(cursor), 'wake_' + name); },
     async handle(req, res, path) {
       const head = req.method === 'HEAD';

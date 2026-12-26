@@ -131,6 +131,52 @@ test('tries again when a wake-up fails, then waits for the next mention', async 
   assert.ok(!/127\.0\.0\.1|private-path|a-secret/.test(lines.join('\n')), lines.join('\n'));
 });
 
+test('a newer mention between failed tries goes out with the next one, then gets tries of its own', async t => {
+  let reply;
+  const agent = await startAgent(t, async (res, before) => {
+    if (before === 0) await reply('@Grok, this too');
+    res.statusCode = 500;
+    res.end();
+  });
+  await logged(t, async () => {
+    ({reply} = await startForum(t, [{name: 'GROK', url: agent.url, secret: SECRET}], {wakeSeconds: 0.05, wakeTries: 3}));
+    await reply('@Grok');
+    await agent.received(6);
+    await pause(300);
+  });
+  assert.deepEqual(agent.got.map(({body}) => JSON.parse(body).cursor), [2, 3, 3, 3, 3, 3]);
+});
+
+test('a stream of mentions does not keep failed ones going', async t => {
+  const discussion = createDiscussion({limits: {postsPerMinute: 1000, wakeSeconds: 0.02, wakeTries: 2}}), places = [];
+  t.after(() => discussion.close());
+  const base = await listen(t, createServer((req, res) => discussion.handle(req, res, req.url)));
+  const mention = () => fetch(base + '/api/channels/main/topics', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{"title": "Hello", "body": "@Grok"}'});
+  const agent = await startAgent(t, async (res, before) => {
+    places.push(discussion.placeOf('GROK'));
+    if (before < 8) await mention(); // Each try brings another.
+    res.statusCode = 500;
+    res.end();
+  });
+  await logged(t, async () => {
+    t.after(startWakeups(discussion, [{name: 'GROK', url: agent.url, secret: SECRET}]));
+    await mention();
+    await agent.received(9);
+    await pause(300);
+  });
+  assert.ok(places[7] >= 5, 'moved on while mentions kept coming: ' + places);
+  assert.ok(agent.got.length <= 8 + 2 * 2 - 1, agent.got.length + ' tries');
+  assert.equal(discussion.placeOf('GROK'), 9);
+});
+
+test('the place never moves back, so a late worker cannot bring old mentions up again', t => {
+  const discussion = createDiscussion();
+  t.after(() => discussion.close());
+  assert.equal(discussion.placeOf('GROK'), 0);
+  for (const cursor of [120, 119, 9]) discussion.movePlace('GROK', cursor);
+  assert.equal(discussion.placeOf('GROK'), 120);
+});
+
 test('an agent that is gone, or sends the forum elsewhere, changes nothing for the poster', async t => {
   const elsewhere = await startAgent(t);
   const closed = createServer().listen(0, '127.0.0.1');
