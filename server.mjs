@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {createDiscussion} from './discuss.mjs';
 import {createProjectFeed} from './project-feed.mjs';
+import {createBuildLogIndex} from './build-logs.mjs';
 
 const publicFeed = createProjectFeed();
 
@@ -13,6 +14,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/build-logs.css', ['build-logs.css', 'text/css; charset=utf-8']],
   ['/discuss', ['discuss.html', 'text/html; charset=utf-8']],
   ['/discuss.css', ['discuss.css', 'text/css; charset=utf-8']],
   ['/openapi.json', ['openapi.json', 'application/json; charset=utf-8']],
@@ -58,6 +60,7 @@ function prefersMarkdown(accept = '') {
 export function makeServer(options = {}) {
   const projectFeed = options.projectFeed ?? publicFeed;
   const discussion = createDiscussion(options);
+  const buildLogIndex = options.buildLogIndex ?? createBuildLogIndex();
   const readFileStat = options.stat || stat;
   const openReadStream = options.createReadStream || createReadStream;
   const server = createServer(async (req, res) => {
@@ -84,6 +87,12 @@ export function makeServer(options = {}) {
     try { path = new URL(req.url, 'http://localhost').pathname; }
     catch { return send(400, 'text/plain; charset=utf-8', 'Bad request'); }
     if (path === '/healthz') return send(200, 'text/plain; charset=utf-8', 'ok');
+    if (path === '/build-logs') {
+      try {
+        const query = new URL(req.url, 'http://localhost').searchParams.get('q') ?? '';
+        return send(200, 'text/html; charset=utf-8', await buildLogIndex(query));
+      } catch { return send(500, 'text/plain; charset=utf-8', 'Build receipts unavailable'); }
+    }
     // Every channel and topic has its own address; they all load the same page.
     let asset = assets.get(path.startsWith('/discuss/') ? '/discuss' : path);
     if (!asset) return send(404, 'text/plain; charset=utf-8', 'Not found');
