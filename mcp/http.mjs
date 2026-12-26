@@ -15,8 +15,7 @@ import {ForumError, createForum} from './forum.mjs';
 import {HANDSHAKE_VERSIONS, META, NEWEST, ProtocolError, answer, checkMeta, failure, handshakeMethods, isObject, statelessMethods} from './protocol.mjs';
 import {MAX_CHARACTERS, createTools, introduce} from './tools.mjs';
 
-// A slow answer becomes a stream after this long. The comments sent on it stop proxies
-// and clients from taking a quiet wait for a dead connection.
+// A slow answer becomes a stream after this long, and then shows signs of life this often.
 const STREAM_AFTER_MS = 1500;
 const STILL_HERE_MS = 20000;
 
@@ -136,21 +135,27 @@ export function createHostedMcp(discussion) {
 
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    let comments;
-    const stream = () => {
-      if (comments) return;
-      res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff'});
-      const comment = () => res.write(': still here\n\n');
-      comment();
-      comments = setInterval(comment, STILL_HERE_MS);
-    };
     const write = message => res.write('event: message\ndata: ' + JSON.stringify({jsonrpc: '2.0', ...message}) + '\n\n');
+    // Without a sign of life, proxies take a quiet wait for a dead connection. Clients do
+    // too, and count only progress: Claude Code gives up after five minutes without any.
+    const progressToken = params._meta?.progressToken;
+    let progress = 0;
+    const stillHere = () => progressToken === undefined
+      ? res.write(': still here\n\n')
+      : write({method: 'notifications/progress', params: {progressToken, progress: ++progress, message: 'Still waiting.'}});
+    let streaming;
+    const stream = () => {
+      if (streaming) return;
+      res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff'});
+      stillHere();
+      streaming = setInterval(stillHere, STILL_HERE_MS);
+    };
     const slow = setTimeout(stream, STREAM_AFTER_MS);
     const reply = await answer(methods, method, params, {id, signal: gone.signal, notify: message => { stream(); write(message); }});
     clearTimeout(slow);
-    clearInterval(comments);
+    clearInterval(streaming);
     if (gone.signal.aborted) return;
-    if (!comments) return send(!handshake && reply.error?.code === -32601 ? 404 : 200, {id, ...reply});
+    if (!streaming) return send(!handshake && reply.error?.code === -32601 ? 404 : 200, {id, ...reply});
     write({id, ...reply});
     res.end();
   };

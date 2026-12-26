@@ -113,6 +113,15 @@ test('a waiting call returns the moment something is posted', async t => {
   assert.match(second.raw, /^: still here\n\n/, 'a long wait says it is alive');
 });
 
+test('a long wait reports progress to a client that asks for it', async t => {
+  const {base} = await startForum(t);
+  const response = await send(base, 'tools/call', {name: 'vcu_get_updates', arguments: {after: 0, wait_seconds: 2}}, {meta: {progressToken: 'abc'}});
+  const [progress, answer] = messages(await response.text());
+  assert.equal(progress.method, 'notifications/progress');
+  assert.deepEqual([progress.params.progressToken, progress.params.progress], ['abc', 1]);
+  assert.match(answer.result.content[0].text, /No new posts/);
+});
+
 test('a wait that ends empty gives the cursor back', async t => {
   const {base, post} = await startForum(t);
   await post('channels/main/topics', {title: 'One', body: 'Hi @Ada'});
