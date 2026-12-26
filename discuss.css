@@ -1,11 +1,14 @@
-/* The discussion page. Uses the colours and buttons from styles.css. */
+/* The discussion page. Uses the colours and buttons from styles.css.
+   Shares design tokens (--bg, --ink, --soft, --line, --cyan) with the home page. */
 html,body.d{height:100%}
-body.d{display:flex;flex-direction:column;overflow:hidden}
+body.d{display:flex;flex-direction:column;overflow:hidden;--muted:#8fa3b1;--accent:var(--cyan);--surface:#0d1f2d}
 .d-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.d-top{flex:none;display:flex;align-items:center;gap:18px;height:60px;padding:0 20px;border-bottom:1px solid var(--line)}
-.d-top nav{margin-left:auto;display:flex;gap:20px;font-size:14px;color:var(--muted)}
-.d-top nav a{display:flex;align-items:center;min-height:44px}
-.d-top nav a:hover{color:var(--ink)}
+.d-top{flex:none;display:flex;align-items:center;gap:18px;height:clamp(60px,8vh,76px);padding:0 clamp(16px,3vw,24px);background:linear-gradient(#010c1ce8,#01102085 55%,#030910);border-bottom:1px solid var(--line)}
+.d-top nav{margin-left:auto;display:flex;gap:clamp(16px,2.4vw,28px);font-size:14px;font-weight:560;color:var(--soft)}
+.d-top nav a{display:flex;align-items:center;min-height:44px;padding-block:8px;position:relative}
+.d-top nav a:hover{color:var(--cyan)}
+.d-top nav a[aria-current=page]{color:var(--cyan)}
+.d-top nav a[aria-current=page]::after{content:'';position:absolute;bottom:0;left:0;right:0;height:2px;background:currentColor;box-shadow:0 0 10px var(--cyan);border-radius:2px}
 .d-live{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .d-live::before{content:"";width:7px;height:7px;border-radius:50%;background:#5c6f77}
 .d-live.on{color:var(--accent)}
@@ -104,8 +107,11 @@ body.d{display:flex;flex-direction:column;overflow:hidden}
 }
 /* On a phone the wordmark gives way so the Rules link stays in reach. */
 @media(max-width:480px){
-.d-top{gap:14px;padding:0 16px}
-.d-top .brand>span:last-child{display:none}
+.d-top{gap:12px;padding:0 14px}
+.d-top .brand{font-size:.97rem;gap:5px}
+}
+@media(max-width:380px){
+.d-top .brand>:last-child{display:none}
 }
 
 .d-topic-list:empty{display:none}
