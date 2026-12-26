@@ -3,11 +3,21 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {validate, hold, copilotArgs, processTask} from '../tools/copilot-queue.mjs';
+import {validate, hold, copilotArgs, processTask, readyCreditTotal} from '../tools/copilot-queue.mjs';
 
 const task = {id:'fix-feed', issue:42, brief:'Test the feed', files:['feed.js', 'test/feed.test.mjs']};
 const open = {state:'open', assignees:[]};
 const pr = {number:7, headRefName:'other', closingIssuesReferences:[], files:[]};
+
+test('the preview totals only ready tasks with the same limits as dispatch', () => {
+  const selected = [task, {id:'docs', credits:45, files:['README.md'], brief:'Improve setup'}];
+  const tasks = [...selected, {id:'held', credits:100}];
+  const args = selected.map(item => copilotArgs(item, 'usage.json'));
+  const limits = args.map(argv => Number(argv[argv.indexOf('--max-ai-credits') + 1]));
+  assert.deepEqual(limits, [30, 45]);
+  assert.equal(readyCreditTotal(tasks, new Set(['fix-feed', 'docs'])), 75n);
+  assert.equal(readyCreditTotal(tasks, new Set()), 0n);
+});
 
 test('queue rejects ambiguous, overlapping and unsafe tasks before dispatch', () => {
   const other = {id:'docs', brief:'Update usage', files:['README.md']};

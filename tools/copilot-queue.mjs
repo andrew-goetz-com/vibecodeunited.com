@@ -6,14 +6,20 @@ import {pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 
 const repo = 'andrew-goetz-com/vibecodeunited.com';
+const defaultCredits = 30;
 const read = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
+
+export function readyCreditTotal(tasks, readyIds) {
+  return tasks.reduce((total, task) => readyIds.has(task.id)
+    ? total + BigInt(task.credits ?? defaultCredits) : total, 0n);
+}
 
 export function validate(tasks) {
   if (!Array.isArray(tasks)) throw Error('Expected an array of tasks');
   const keys = new Set(), paths = new Set(), issues = new Set();
   for (const item of tasks) {
-    const {id, issue, brief, files, credits = 30} = item;
+    const {id, issue, brief, files, credits = defaultCredits} = item;
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || keys.has(id))
       throw Error('Each task needs a unique lowercase id using letters, digits and hyphens');
     keys.add(id);
@@ -48,7 +54,7 @@ export function hold(task, issue, pulls) {
 export function copilotArgs(task, usage) {
   return [
     '--no-auto-update', '--disable-builtin-mcps', '--disallow-temp-dir', '--no-ask-user',
-    '--max-ai-credits', String(task.credits ?? 30), '--name', 'VCU ' + task.id,
+    '--max-ai-credits', String(task.credits ?? defaultCredits), '--name', 'VCU ' + task.id,
     '--usage-output-file', usage, '--deny-tool', 'shell',
     '--allow-tool', ...task.files.map(file => 'write(' + file + ')'),
     '--available-tools', 'view', 'grep', 'glob', 'edit', 'create', 'apply_patch',
@@ -137,6 +143,7 @@ async function main([mode, file, ...ids]) {
   const tasks = read(file);
   validate(tasks);
   if (ids.some(id => !tasks.some(task => task.id === id))) throw Error('Unknown task id');
+  const readyIds = new Set();
   for (const task of tasks) {
     if (ids.length && !ids.includes(task.id)) continue;
     try {
@@ -145,12 +152,19 @@ async function main([mode, file, ...ids]) {
         const result = existsSync(record) ? read(record) : null;
         console.log(task.id, result?.state ?? (existsSync(dir) ? 'inspect interrupted run' : 'pending'), result?.changed?.join(', ') ?? '');
       } else {
-        console.log(task.id, processTask(task, root, mode === 'run'));
+        const state = processTask(task, root, mode === 'run');
+        console.log(task.id, state);
+        if (mode === 'plan' && state === 'ready') readyIds.add(task.id);
       }
     } catch (error) {
       console.error(task.id, error.message);
       process.exitCode = 1;
     }
+  }
+  if (mode === 'plan') {
+    console.log('Session limits for ready tasks total ' +
+      readyCreditTotal(tasks, readyIds).toString() +
+      ' AI credits. Actual usage may vary.');
   }
 }
 

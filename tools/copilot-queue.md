@@ -31,6 +31,7 @@ Append one or more task IDs to plan, run or status to select just those tasks. A
 - Use a fresh ID with lowercase letters, numbers and hyphens. An optional numeric `issue` links an open VCU issue. Write your own brief. No public issue text or comments are copied into the prompt. Keep credentials and private data out of briefs.
 - List exact relative files, using forward slashes. Keep tasks independent. Archive old entries outside the queue before assigning the same file or issue again. The task directory remains as a record.
 - Check your included balance with `/usage` inside Copilot first. Each dispatched session can use account credits. The default per-session limit is 30 AI credits, the minimum supported by the tested CLI. Set `credits` on a task to change it. The queue does not change billing settings or enforce an account-wide budget.
+- `plan` reports the sum of configured per-session limits for selected ready tasks (30 when `credits` is omitted). It excludes other tasks. Actual usage may vary.
 
 ## Review the results
 
