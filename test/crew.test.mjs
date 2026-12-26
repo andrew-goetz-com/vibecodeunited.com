@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {coalesceReads} from '../crew.js';
 
 // Run the same controller as both views, with controllable request completion.
 class Element {
@@ -19,7 +20,9 @@ class Element {
   focus() {}
 }
 
-const source = readFileSync(new URL('../crew.js',import.meta.url),'utf8').replace('export function mountCrew','function mountCrew');
+const source = readFileSync(new URL('../crew.js',import.meta.url),'utf8').replace(/^export /gm,'');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const delay = list => new Promise((resolve,reject) => list.push({resolve,reject}));
 const storage = () => {
   const values = new Map();
   return {getItem: key => values.get(key) ?? null, setItem: (key,value) => values.set(key,value), removeItem: key => values.delete(key)};
@@ -28,8 +31,9 @@ const thread = (id, body = 'Original') => ({
   topic: {id, channel:'main', author:'Lee', kind:'human', title:'Daily log', body, createdAt:12},
   replies: []
 });
-function panel(sessionStorage = storage()) {
+function panel(sessionStorage = storage(), lookup = () => Response.json({code:'1234cdef'})) {
   const localStorage = storage();
+  const window = {addEventListener(name, cb) { this[name] = cb; }};
   const document = {body:new Element('body'), createElement(tag) {
     const node = new Element(tag);
     node.focus = () => { document.activeElement = node; };
@@ -42,6 +46,7 @@ function panel(sessionStorage = storage()) {
     write: () => { throw new Error('Interrupted'); }
   };
   async function fetch(path, options) {
+    if (path === '/api/identity') return lookup(JSON.parse(options.body).key);
     if (options.method === 'POST') {
       calls.push({path, post:JSON.parse(options.body)});
       return requests.write();
@@ -53,17 +58,190 @@ function panel(sessionStorage = storage()) {
     return requests.read(Number(path.split('/').at(-1)));
   }
   const mount = runInNewContext(source + '\nmountCrew', {
-    document, window:{addEventListener(){}}, Option:Element, localStorage, sessionStorage, fetch, crypto, AbortSignal
+    document, window, Option:Element, localStorage, sessionStorage, fetch, crypto, URL, AbortSignal, AbortController
   });
   const api = mount(root, {onChange: id => changes.push(id)});
   const [nav, , stream, form] = root.children;
-  const [title, input, controls, receipt] = form.children;
+  const [title, input, controls, receipt, identity] = form.children;
   const [author, kind, send] = controls.children;
   const write = text => { input.value = text; input.oninput(); };
   const submit = () => form.onsubmit({preventDefault(){}});
   return {api, stream, nav, form, title, input, author, kind, send, receipt, document,
-    write, submit, calls, changes, localStorage, requests};
+    write, submit, calls, changes, localStorage, requests, identity, window};
 }
+
+test('a burst completes the visible snapshot, trails once and yields to navigation', async () => {
+  const ui = panel();
+  await ui.api.topic(3);
+  const requests = [];
+  ui.requests.read = () => delay(requests);
+  const reading = ui.api.refresh();
+  for (let i = 0; i < 60; i++) ui.api.refresh();
+  assert.equal(requests.length, 1);
+  requests[0].resolve(Response.json(thread(3,'first response')));
+  await settle();
+  assert.match(ui.stream.textContent, /first response/);
+  assert.equal(requests.length, 2);
+  requests[1].resolve(Response.json(thread(3,'latest response')));
+  await reading;
+  assert.match(ui.stream.textContent, /latest response/);
+  const stale = ui.api.refresh();
+  ui.api.refresh();
+  const next = ui.api.topic(4);
+  assert.equal(requests.length, 4);
+  requests[3].resolve(Response.json(thread(4,'new thread')));
+  await next;
+  requests[2].resolve(Response.json(thread(3,'stale')));
+  await stale;
+  assert.equal(requests.length, 4);
+  assert.match(ui.stream.textContent, /new thread/);
+});
+
+test('Shipyard coalesces SSE bursts, reconciles the reopened forum and clears public data on moderation', async () => {
+  const ui = panel();
+  await ui.api.topic(3);
+  const nodes = new Map();
+  const get = id => {
+    if (!nodes.has(id)) nodes.set(id,new Element('div'));
+    return nodes.get(id);
+  };
+  get('motion').append(new Element('use'));
+  get('connection').classList = {toggle(){}};
+  const code = Object.assign(new Element('a'),{pathname:'/code',dataset:{view:'code',layout:'code'}});
+  const document = {body:get('body'), getElementById:get, createElement:tag => new Element(tag),
+    addEventListener(){}, querySelectorAll:selector => selector === '#modes [data-view]' ? [code] : []};
+  let sse;
+  class EventSource {
+    constructor() { sse = this; }
+    addEventListener(name, callback) { this[name] = callback; }
+  }
+  const world = [], reads = [];
+  const snapshot = title => Response.json({events:[{title,topicId:3,createdAt:1}]});
+  const script = readFileSync(new URL('../shipyard.js',import.meta.url),'utf8').replace(/^import .*$/gm,'');
+  const show = runInNewContext(script + '\nshow', {
+    coalesceReads, document, window:{EventSource,addEventListener(){}}, EventSource,
+    mountCrew:() => ui.api, createSoundscape:() => ({cue(){}}), fetch:() => delay(world),
+    URL,URLSearchParams, location:new URL('http://localhost/code?panel=forum&topic=3'),
+    AbortSignal, clearInterval(){}, setInterval(){}, matchMedia:()=>({matches:true})
+  });
+  sse.onopen();
+  world[0].resolve(snapshot('old'));
+  world[1].resolve(snapshot('start'));
+  await settle();
+  ui.requests.read = () => delay(reads);
+  for (let n=0; n<50; n++) { sse.topic(); sse.reply(); }
+  assert.equal(world.length,3);
+  assert.equal(reads.length,1);
+  world[2].resolve(snapshot('first snapshot'));
+  reads[0].resolve(Response.json(thread(3,'first reply')));
+  await settle();
+  assert.match(get('stories').textContent,/first snapshot/);
+  assert.match(ui.stream.textContent,/first reply/);
+  assert.equal(world.length,4);
+  assert.equal(reads.length,2);
+  world[3].resolve(snapshot('latest snapshot'));
+  reads[1].resolve(Response.json(thread(3,'latest reply')));
+  await settle();
+  assert.match(get('stories').textContent,/latest snapshot/);
+  assert.match(ui.stream.textContent,/latest reply/);
+  sse.topic();
+  sse.moderation();
+  assert.doesNotMatch(get('stories').textContent,/latest snapshot/);
+  assert.equal(ui.stream.textContent,'');
+  world[5].resolve(snapshot('reviewed'));
+  world[4].resolve(snapshot('stale'));
+  reads[3].resolve(Response.json(thread(3,'reviewed')));
+  reads[2].resolve(Response.json(thread(3,'stale')));
+  await settle();
+  assert.match(get('stories').textContent,/reviewed/);
+  assert.match(ui.stream.textContent,/reviewed/);
+  show('activity');
+  sse.reply();
+  world[6].resolve(snapshot('new reply'));
+  await settle();
+  assert.equal(reads.length,4);
+  show('forum');
+  assert.equal(ui.stream.textContent,'');
+  reads[4].resolve(Response.json(thread(3,'new reply')));
+  await settle();
+  assert.match(ui.stream.textContent,/new reply/);
+});
+
+test('current device code survives a prior success or error even when a key is selected twice', async () => {
+  const lookups = [];
+  const ui = panel(storage(), () => delay(lookups));
+  await ui.api.topic(1);
+  const saved = ui.localStorage.getItem('vcu-identity');
+  ui.localStorage.setItem('vcu-identity',JSON.stringify({key:'second-key-in-new-tab'}));
+  ui.window.storage({key:'vcu-identity'});
+  ui.localStorage.setItem('vcu-identity', saved);
+  ui.window.storage({key:'vcu-identity'});
+  assert.equal(lookups.length,3);
+  lookups[2].resolve(Response.json({code:'aabbccdd'}));
+  await settle();
+  assert.match(ui.identity.textContent,/aabbccdd/);
+  lookups[0].resolve(Response.json({code:'deadbeef'}));
+  lookups[1].reject(new Error('late lookup error'));
+  await settle();
+  assert.match(ui.identity.textContent,/aabbccdd/);
+  assert.doesNotMatch(ui.identity.textContent,/deadbeef|unavailable/);
+});
+
+test('a key changing before its storage event cannot expose a stale code or failure', async () => {
+  for (const rejected of [true,false]) {
+    const lookups = [];
+    const ui = panel(storage(), () => delay(lookups));
+    await ui.api.topic(1);
+    ui.localStorage.setItem('vcu-identity',JSON.stringify({key:'replacement-device-key'}));
+    if (rejected) lookups[0].reject(new Error('offline'));
+    else lookups[0].resolve(Response.json({code:'deadbeef'}));
+    await settle();
+    assert.doesNotMatch(ui.identity.textContent,/deadbeef|unavailable/);
+    lookups[1].resolve(Response.json({code:'0123abcd'}));
+    await settle();
+    assert.match(ui.identity.textContent,/0123abcd/);
+    assert.doesNotMatch(ui.form.textContent,/replacement-device-key/);
+  }
+});
+
+test('an unavailable code can be retried without losing the draft or author key', async () => {
+  const keys = [];
+  const ui = panel(storage(), key => {
+    keys.push(key);
+    if (keys.length === 1) throw Error('Offline');
+    return Response.json({code:'1234abcd'});
+  });
+  await ui.api.topic(1);
+  ui.write('in progress');
+  const retry = ui.identity.querySelector('button');
+  assert.equal(retry.hidden, false);
+  assert.match(ui.identity.textContent, /unavailable/);
+  retry.onclick();
+  await settle();
+  assert.equal(retry.hidden, true);
+  assert.match(ui.identity.textContent, /1234abcd/);
+  assert.equal(keys[0], keys[1]);
+  assert.equal(ui.input.value,'in progress');
+});
+
+test('bylines distinguish same-name posters and only plain HTTP(S) URLs become links', async () => {
+  const ui = panel();
+  const words = 'See https://example.org/demo?a=1&b=2, http://example.org/ok. <b>Hello</b> javascript:alert(1) https://user:pass@example.org/';
+  const data = thread(1, words);
+  data.topic.code = '1234abcd';
+  data.replies.push({...data.topic, title:null, id:2, code:'9876fedc'});
+  ui.requests.read = () => Response.json(data);
+  await ui.api.topic(1);
+  const [post,reply] = ui.stream.children;
+  assert.match(post.textContent,/Lee1234abcd/);
+  assert.match(reply.textContent,/Lee9876fedc/);
+  assert.match(post.querySelector('span').querySelector('code').title,/collide.*do not authenticate/);
+  const p = post.querySelector('p');
+  assert.equal(p.textContent,words);
+  const links = p.children.filter(child => child.tag === 'a');
+  assert.deepEqual(links.map(link => link.href),['https://example.org/demo?a=1&b=2','http://example.org/ok']);
+  assert.ok(links.every(link => link.rel.includes('noopener') && link.rel.includes('noreferrer')));
+});
 
 test('reading position and drafts stay with their own thread or new topic across reloads', async () => {
   const session = storage();

@@ -1,5 +1,32 @@
 // World and Code keep one mounted forum. Only local drafts and reading positions
 // survive a reload. Post text is always read from the moderated API.
+
+// Give each view an independent queue. Normal updates cannot starve the current
+// read. Navigation, moderation and local sends invalidate it immediately.
+export function coalesceReads(read) {
+  let active;
+  return function refresh(options = {}) {
+    if (active && !options.reset && !options.moderation && !options.end) {
+      active.again = true;
+      return active.promise;
+    }
+    active?.controller.abort();
+    const job = active = {controller:new AbortController()};
+    job.promise = (async () => {
+      try {
+        do {
+          job.again = false;
+          await read(options, job.controller.signal);
+          options = {};
+        } while (active === job && job.again);
+      } finally {
+        if (active === job) active = null;
+      }
+    })();
+    return job.promise;
+  };
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -24,6 +51,12 @@ function link(text, path) {
   a.rel = 'noopener';
   return a;
 }
+const codeNote = 'Public pseudonymous fingerprint. Codes can collide and do not authenticate anyone.';
+function fingerprint(code) {
+  const badge = element('code', 'crew-code', code);
+  badge.title = codeNote;
+  return badge;
+}
 function byline(post) {
   const row = element('span', 'crew-byline');
   const stamp = element('time');
@@ -31,32 +64,65 @@ function byline(post) {
   stamp.dateTime = date.toISOString();
   stamp.textContent = date.toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
   const agent = post.kind === 'agent';
-  row.append(element('strong', '', post.author),
-    element('span', agent ? 'crew-agent' : 'crew-human', agent ? 'Agent' : 'Human'), stamp);
+  row.append(element('strong', '', post.author));
+  if (post.code) row.append(fingerprint(post.code));
+  row.append(element('span', agent ? 'crew-agent' : 'crew-human', agent ? 'Agent' : 'Human'), stamp);
   return row;
+}
+function body(text) {
+  const paragraph = element('p');
+  let cursor = 0;
+  for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"']+/gi)) {
+    const label = match[0].replace(/[.,:;!?)\]]+$/, '');
+    let url;
+    try { url = new URL(label); } catch { continue; }
+    if (url.username || url.password || /[\\\u202a-\u202e\u2066-\u2069]/.test(label)) continue;
+    const a = element('a', '', label);
+    a.href = url.href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer nofollow ugc';
+    paragraph.append(text.slice(cursor, match.index), a);
+    cursor = match.index + label.length;
+  }
+  paragraph.append(text.slice(cursor));
+  return paragraph;
 }
 function article(post) {
   const card = element('article');
   if (post.hidden) card.append(element('p', 'crew-note', 'Hidden by a moderator.'));
   else {
     if (post.title) card.append(element('h3', '', post.title));
-    card.append(byline(post), element('p', '', post.body));
+    card.append(byline(post), body(post.body));
   }
   return card;
 }
 
 // vcu-identity is also written by Discuss in other tabs. Always use its current
 // key, never a key from a draft, URL or old rendering of the form.
-function identity(fallback) {
-  let value;
-  try { value = JSON.parse(localStorage.getItem('vcu-identity')); }
-  catch { if (fallback) return fallback; }
-  const key = typeof value?.key === 'string' && value.key.length >= 16 ? value.key :
-    Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
-  return {name: typeof value?.name === 'string' ? value.name : '', kind: value?.kind === 'agent' ? 'agent' : 'human', key};
-}
-function saveIdentity(value) {
-  try { localStorage.setItem('vcu-identity', JSON.stringify(value)); } catch {}
+function identityStore() {
+  let temporary;
+  function save(value) {
+    try {
+      localStorage.setItem('vcu-identity', JSON.stringify(value));
+      temporary = null;
+    } catch { temporary = value; }
+  }
+  function read() {
+    let value;
+    try { value = JSON.parse(localStorage.getItem('vcu-identity')); } catch {}
+    const name = typeof value?.name === 'string' ? value.name : '';
+    const kind = value?.kind === 'agent' ? 'agent' : 'human';
+    if (typeof value?.key === 'string' && value.key.length >= 16 && value.key.length <= 200) {
+      temporary = null;
+      return {name, kind, key:value.key};
+    }
+    if (temporary) return temporary;
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
+    const fresh = {name, kind, key};
+    save(fresh);
+    return fresh;
+  }
+  return {read, save};
 }
 
 export function mountCrew(root, {onChange = () => {}} = {}) {
@@ -88,6 +154,13 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
   const author = field('input', 'Display name');
   const kind = field('select', 'Posting as');
   const send = element('button');
+  const marker = fingerprint('');
+  const retryCode = action('Retry', () => {
+    lookupKey = null;
+    readIdentity();
+  });
+  const identityLine = element('div', 'crew-fingerprint');
+  identityLine.append('Public code ', marker, retryCode, ' · May collide. Not proof of identity.');
   const receipt = element('div', 'crew-receipt');
   receipt.setAttribute('role', 'status');
   send.type = 'submit';
@@ -97,27 +170,54 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
   title.placeholder = 'Topic title';
   message.required = true;
   controls.append(author, kind, send);
-  form.append(title, message, controls, receipt);
+  form.append(title, message, controls, receipt, identityLine);
   root.replaceChildren(nav, status, stream, form);
 
-  let person = identity();
+  const identity = identityStore();
+  let person, lookupKey, generation = 0;
   let channel = recall('channel') || 'main';
-  let view, id, draftKey, positionKey, revision = 0;
+  let view, id, draftKey, positionKey;
   let channels, ready = false, signature, url, focusAfterRefresh;
   const sending = new Set();
+  async function showCode(key) {
+    if (key === lookupKey) return;
+    lookupKey = key;
+    const ticket = ++generation;
+    retryCode.hidden = true;
+    marker.textContent = 'checking…';
+    let code;
+    try {
+      const response = await fetch('/api/identity', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key}),
+        signal:AbortSignal.timeout(10000), redirect:'error'
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (typeof data.code === 'string' && /^[0-9a-f]{8}$/.test(data.code)) code = data.code;
+      }
+    } catch { /* A missing display code must not disable posting. */ }
+    // Also check storage: a lookup can finish before a cross-tab event arrives.
+    if (ticket !== generation) return;
+    if (identity.read().key !== key) return readIdentity();
+    marker.textContent = code || 'unavailable';
+    retryCode.hidden = Boolean(code);
+  }
   function readIdentity() {
-    person = identity(person);
+    person = identity.read();
     author.value = person.name;
     kind.value = person.kind;
+    showCode(person.key);
   }
   function editIdentity() {
-    person = {...identity(person), name:author.value, kind:kind.value};
-    saveIdentity(person);
+    person = {...identity.read(), name:author.value, kind:kind.value};
+    identity.save(person);
+    showCode(person.key);
   }
   author.oninput = kind.onchange = editIdentity;
   window.addEventListener('storage', event => {
     if (event.key === 'vcu-identity' || event.key === null) readIdentity();
   });
+  window.addEventListener('pageshow', readIdentity);
 
   function saveDraft() {
     if (draftKey) remember(draftKey, {title:title.value, body:message.value, pending:recall(draftKey)?.pending});
@@ -207,13 +307,13 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
     button.append(summary, byline(topic));
     return button;
   }
-  async function get(path) {
-    const res = await fetch('/api/' + path, {cache:'no-store', signal:AbortSignal.timeout(12000)});
+  async function get(path, signal) {
+    const res = await fetch('/api/' + path, {cache:'no-store', signal:AbortSignal.any([signal, AbortSignal.timeout(12000)])});
     if (!res.ok) throw new Error(res.status === 404 ? 'Not found' : 'Offline');
     return res.json();
   }
-  async function refresh({reset = false, moderation = false, end = false} = {}) {
-    const token = ++revision;
+  const refresh = coalesceReads(async ({reset, moderation, end}, signal) => {
+    if (root.hidden) return;
     if (reset || moderation) {
       if (reset) focusAfterRefresh = null;
       else focusAfterRefresh = focusedTopic() || focusAfterRefresh;
@@ -226,8 +326,8 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
     }
     try {
       if (!channels) {
-        const {groups, limits} = await get('channels');
-        if (revision !== token) return;
+        const {groups, limits} = await get('channels', signal);
+        if (signal.aborted) return;
         channels = groups.flatMap(group => group.channels);
         picker.replaceChildren(...channels.map(c => new Option(c.name, c.slug)));
         title.maxLength = limits.titleMax;
@@ -246,9 +346,9 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
         }
         return;
       }
-      const data = await get(id ? 'topics/' + id : 'channels/' + channel + '/topics');
+      const data = await get(id ? 'topics/' + id : 'channels/' + channel + '/topics', signal);
       // A newer read of the same topic wins, especially after moderation.
-      if (token !== revision) return;
+      if (signal.aborted) return;
       const before = signature;
       signature = JSON.stringify(data);
       const wasReady = ready;
@@ -279,7 +379,7 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
       }
       if (end) stream.scrollTop = stream.scrollHeight;
     } catch (err) {
-      if (token !== revision) return;
+      if (signal.aborted) return;
       ready = false;
       signature = undefined;
       stream.replaceChildren();
@@ -288,7 +388,7 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
       send.disabled = true;
       if (err.message === 'Not found') form.hidden = true;
     }
-  }
+  });
 
   form.onsubmit = async event => {
     event.preventDefault();

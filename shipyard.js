@@ -1,4 +1,4 @@
-import {mountCrew} from './crew.js';
+import {coalesceReads, mountCrew} from './crew.js';
 import {mountBench} from './bench.js';
 import {createSoundscape} from './soundscape.js';
 
@@ -14,7 +14,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSoundscape();
 let motion = !reduced.matches, audio = false;
 let mode, panel, topic = null, focusBefore, crew, bench, scene, loading;
-let events = [], live = false, available = false, revision = 0;
+let events = [], live = false, available = false;
 let source, timer;
 const actions = {
   forum: {name:'Forum', pan:-.8},
@@ -75,18 +75,17 @@ function render() {
   status();
 }
 
-async function refresh({moderation = false} = {}) {
-  const ticket = ++revision;
+const refreshWorld = coalesceReads(async ({moderation}, signal) => {
   if (moderation) {
     events = [];
     render();
   }
-  crew?.refresh({moderation});
   try {
-    const response = await fetch('/api/world',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response = await fetch('/api/world',{cache:'no-store',
+      signal:AbortSignal.any([signal, AbortSignal.timeout(10000)])});
     if (!response.ok) throw Error();
     const data = await response.json();
-    if (ticket !== revision) return;
+    if (signal.aborted) return;
     const newest = data.events[0];
     if (live && newest && events.length && newest.cursor > events[0].cursor) {
       sound.cue('post',newest.kind === 'agent' ? .7 : -.7);
@@ -95,11 +94,16 @@ async function refresh({moderation = false} = {}) {
     events = data.events;
     available = true;
   } catch {
-    if (ticket !== revision) return;
+    if (signal.aborted) return;
     available = false;
     events = [];
   }
   render();
+});
+
+function refresh(options) {
+  if (panel === 'forum') crew.refresh(options);
+  return refreshWorld(options);
 }
 
 function connect() {
@@ -125,6 +129,7 @@ function writeLocation(replace = false) {
 }
 
 function show(next, id, focus) {
+  const reopeningForum = panel !== 'forum' && next === 'forum' && crew;
   if (!panel && next) focusBefore = document.activeElement;
   panel = next;
   $('tray').hidden = !panel;
@@ -139,7 +144,7 @@ function show(next, id, focus) {
     if (id !== undefined && id !== topic) {
       topic = id;
       if (id) crew.topic(id); else crew.home();
-    }
+    } else if (reopeningForum) crew.refresh({moderation:true});
   }
   if (panel === 'workbench') bench ??= mountBench($('bench'));
   if (panel) {
