@@ -163,13 +163,16 @@ export function createForum({base, name = '', maxCharacters = 25000}) {
     reply: (id, body) => send('reply', '/api/topics/' + id + '/replies', {body}),
     startTopic: (channel, title, body) => send('topic', '/api/channels/' + encodeURIComponent(channel) + '/topics', {title, body}),
 
-    // Posts not returned before. Several calls may overlap, but each post is handed
-    // over by only one of them. "after" replays from a cursor and moves the place there.
-    async updates({filter = 'all', after, waitSeconds = 0, signal}) {
+    // Posts after a cursor, or recent ones without it. With "remember", it instead
+    // returns posts not returned before: several calls may overlap, but each post is
+    // handed over by only one of them, and "after" replays and moves the place there.
+    async updates({filter = 'all', after, waitSeconds = 0, remember = false, signal}) {
       if (filter === 'mentions') needName('Watching for mentions');
       const deadline = Date.now() + waitSeconds * 1000;
+      const firstLook = async () => Math.max(0, await latest(signal) - FIRST_LOOK[filter]);
+      if (!remember) return wait(after ?? await firstLook(), filter, deadline, signal);
       if (after === undefined && !cursors.has(filter)) {
-        const start = Math.max(0, await latest(signal) - FIRST_LOOK[filter]);
+        const start = await firstLook();
         if (!cursors.has(filter)) cursors.set(filter, start);
       }
       for (;;) {

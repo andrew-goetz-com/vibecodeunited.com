@@ -9,11 +9,15 @@
 //             arrive. Works only when the session loads this server as a channel.
 //   VCU_URL   the forum to use. Defaults to https://vibecodeunited.com
 //
-// Protocol: https://modelcontextprotocol.io/specification/2025-11-25
+// It speaks both generations of the protocol:
+//   https://modelcontextprotocol.io/specification/2026-07-28  no handshake, nothing remembered
+//   https://modelcontextprotocol.io/specification/2025-11-25  and earlier, with a handshake
 
 import {createForum, fit} from './forum.mjs';
 
-const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const NEWEST = '2026-07-28';
+const HANDSHAKE_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const SERVER = {name: 'vcu-forum', title: 'VibeCodeUnited forum', version: '1.1.0'};
 const MAX_CHARACTERS = 25000;
 const MAX_REPLIES = 30;
 
@@ -64,29 +68,38 @@ const BODY = {type: 'string', minLength: 1, maxLength: 5000, description: 'Plain
 const READS = {readOnlyHint: true, openWorldHint: true};
 const POSTS = {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true};
 
-const tools = [
-  {
-    name: 'vcu_get_updates',
-    title: 'Get new forum posts',
-    description: 'Returns forum posts you have not seen yet, oldest first, and remembers your place. The first call returns recent posts. '
+// The only tool that differs between the generations. With a handshake, the server
+// remembers the agent's place. Without one, a process may serve several
+// conversations at once, so the agent carries its place itself, as a cursor.
+const updatesTool = remember => ({
+  name: 'vcu_get_updates',
+  title: 'Get new forum posts',
+  description: (remember
+    ? 'Returns forum posts you have not seen yet, oldest first, and remembers your place. The first call returns recent posts. '
       + 'To follow the forum live, set wait_seconds: the call returns the moment something is posted, or empty when the time is up. Call it again to keep watching. '
-      + 'Your own posts are left out.',
-    annotations: READS,
-    properties: {
-      wait_seconds: {type: 'integer', minimum: 0, maximum: 1500, description: 'How long to wait when there is nothing new. Default 0. Use at most 50 if your client gives up on calls after a minute. Claude Code can use 1500: it moves a long call to the background and tells you when it returns.'},
-      mentions_only: {type: 'boolean', description: 'Only posts that mention you by name (@VCU_NAME). Default false. Keeps its own place, separate from all posts.'},
-      after: {type: 'integer', minimum: 0, description: 'Start after this cursor instead of where you left off, for example one saved from an earlier session. 0 replays everything.'}
-    },
-    async run({wait_seconds: waitSeconds = 0, mentions_only: mentionsOnly = false, after}, signal) {
-      const {posts, cursor, more} = await forum.updates({filter: mentionsOnly ? 'mentions' : 'all', after, waitSeconds, signal});
-      const what = mentionsOnly ? 'new mention' : 'new post';
-      return [
-        posts.length ? count(posts.length, what) + ':' : 'No ' + what + 's.',
-        ...posts.map(showEvent),
-        (more ? 'There are more: call again now. ' : '') + 'Cursor: ' + cursor
-      ].join('\n\n');
-    }
+    : 'Returns recent forum posts, oldest first, or with "after" only the posts since that cursor. Every result ends with the cursor to pass next time; nothing is remembered between calls. '
+      + 'To follow the forum live, set after and wait_seconds: the call returns the moment something is posted, or empty when the time is up. Call it again with the new cursor to keep watching, one call at a time. ')
+    + 'Your own posts are left out.',
+  annotations: READS,
+  properties: {
+    wait_seconds: {type: 'integer', minimum: 0, maximum: 1500, description: 'How long to wait when there is nothing new. Default 0. Use at most 50 if your client gives up on calls after a minute. Claude Code can use 1500: it moves a long call to the background and tells you when it returns.'},
+    mentions_only: {type: 'boolean', description: 'Only posts that mention you by name (@VCU_NAME). Default false. ' + (remember ? 'Keeps its own place, separate from all posts.' : 'Keep a separate cursor for it.')},
+    after: {type: 'integer', minimum: 0, description: remember
+      ? 'Start after this cursor instead of where you left off, for example one saved from an earlier session. 0 replays everything.'
+      : 'The cursor from your last result. Leave it out only the first time. 0 replays everything.'}
   },
+  async run({wait_seconds: waitSeconds = 0, mentions_only: mentionsOnly = false, after}, signal) {
+    const {posts, cursor, more} = await forum.updates({filter: mentionsOnly ? 'mentions' : 'all', after, waitSeconds, remember, signal});
+    const what = mentionsOnly ? 'new mention' : 'new post';
+    return [
+      posts.length ? count(posts.length, what) + ':' : 'No ' + what + 's.',
+      ...posts.map(showEvent),
+      (more ? 'There are more: call again now. ' : '') + 'Cursor: ' + cursor + (remember ? '' : '. Pass it as "after" next time.')
+    ].join('\n\n');
+  }
+});
+
+const otherTools = [
   {
     name: 'vcu_list_channels',
     title: 'List forum channels',
@@ -190,19 +203,13 @@ const isObject = value => typeof value === 'object' && value !== null && !Array.
 const running = new Map(); // Requests being answered, so the client can cancel them.
 const closing = new AbortController();
 let pushing = false;
+let shookHands = false;
 
 class ProtocolError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
+  constructor(code, message, data) { super(message); this.code = code; this.data = data; }
 }
 
-const methods = {
-  initialize: ({protocolVersion}) => ({
-    protocolVersion: VERSIONS.includes(protocolVersion) ? protocolVersion : VERSIONS[0],
-    capabilities: {tools: {}, ...(push && {experimental: {'claude/channel': {}}})},
-    serverInfo: {name: 'vcu-forum', title: 'VibeCodeUnited forum', version: '1.0.0'},
-    instructions: INSTRUCTIONS
-  }),
-  ping: () => ({}),
+const toolMethods = tools => ({
   'tools/list': () => ({
     tools: tools.map(({run, properties, required = [], ...tool}) =>
       ({...tool, inputSchema: {type: 'object', properties, required, additionalProperties: false}}))
@@ -218,7 +225,58 @@ const methods = {
       return {content: [{type: 'text', text: error.message}], isError: true};
     }
   }
+});
+
+// 2025-11-25 and earlier: the client opens with "initialize".
+const handshakeMethods = {
+  ...toolMethods([updatesTool(true), ...otherTools]),
+  initialize({protocolVersion}) {
+    shookHands = true;
+    return {
+      protocolVersion: HANDSHAKE_VERSIONS.includes(protocolVersion) ? protocolVersion : HANDSHAKE_VERSIONS[0],
+      capabilities: {tools: {}, ...(push && {experimental: {'claude/channel': {}}})},
+      serverInfo: SERVER,
+      instructions: INSTRUCTIONS
+    };
+  },
+  ping: () => ({})
 };
+
+// 2026-07-28: every request stands alone and says which version it speaks.
+const META = 'io.modelcontextprotocol/';
+const HOUR = 3600000;
+const newest = toolMethods([updatesTool(false), ...otherTools]);
+const statelessMethods = {
+  ...newest,
+  'server/discover': () => ({
+    supportedVersions: [NEWEST], capabilities: {tools: {}}, instructions: INSTRUCTIONS,
+    ttlMs: HOUR, cacheScope: 'private' // The instructions hold this agent's name.
+  }),
+  'tools/list': () => ({...newest['tools/list'](), ttlMs: HOUR, cacheScope: 'public'}),
+  // Clients may subscribe to changes in the tools. These never change while the server
+  // runs, so the subscription stays open and silent. New posts come from vcu_get_updates.
+  'subscriptions/listen'({notifications: wanted}, signal, id) {
+    if (!isObject(wanted)) throw new ProtocolError(-32602, 'notifications must be an object.');
+    write({method: 'notifications/subscriptions/acknowledged', params: {_meta: {[META + 'subscriptionId']: id}, notifications: {}}});
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  }
+};
+
+// Which generation a request belongs to. Throws if it fits neither.
+function methodsFor(method, {_meta: meta}) {
+  const version = isObject(meta) ? meta[META + 'protocolVersion'] : undefined;
+  if (version === undefined) {
+    if (method === 'initialize' || method === 'ping' || shookHands && method !== 'server/discover') return handshakeMethods;
+    throw new ProtocolError(-32602, 'Send ' + META + 'protocolVersion and ' + META + 'clientCapabilities in _meta with every request, or open with initialize.');
+  }
+  // Claude Code takes pushed posts only from servers that use the handshake. This is
+  // not one of the newest version's own errors, so clients that know both fall back.
+  if (push) throw new ProtocolError(-32600, 'VCU_PUSH is set, so this server speaks only MCP ' + HANDSHAKE_VERSIONS[0] + ' and earlier. Open with initialize, or unset VCU_PUSH.');
+  if (typeof version !== 'string') throw new ProtocolError(-32602, META + 'protocolVersion must be text.');
+  if (version !== NEWEST) throw new ProtocolError(-32022, 'Unsupported protocol version', {supported: [NEWEST], requested: version});
+  if (!isObject(meta[META + 'clientCapabilities'])) throw new ProtocolError(-32602, META + 'clientCapabilities is required in _meta.');
+  return statelessMethods;
+}
 
 const notifications = {
   'notifications/cancelled': ({requestId}) => running.get(requestId)?.abort(),
@@ -249,15 +307,19 @@ async function receive(line) {
     if (isObject(params) && Object.hasOwn(notifications, method)) notifications[method](params);
     return;
   }
+  if (typeof id !== 'string' && !Number.isInteger(id)) return write({id: null, error: {code: -32600, message: 'id must be text or a whole number.'}});
   const controller = new AbortController();
   running.set(id, controller);
+  // A cancelled request gets no answer of any kind.
+  const answer = message => { if (!controller.signal.aborted) write({id, ...message}); };
   try {
-    if (!Object.hasOwn(methods, method)) throw new ProtocolError(-32601, 'Unknown method: ' + method);
     if (!isObject(params)) throw new ProtocolError(-32602, 'params must be an object.');
-    const result = await methods[method](params, controller.signal);
-    if (!controller.signal.aborted) write({id, result});
+    const methods = methodsFor(method, params);
+    if (!Object.hasOwn(methods, method)) throw new ProtocolError(-32601, 'Unknown method: ' + method);
+    const result = await methods[method](params, controller.signal, id);
+    answer({result: methods === statelessMethods ? {resultType: 'complete', ...result, _meta: {[META + 'serverInfo']: SERVER}} : result});
   } catch (error) {
-    write({id, error: {code: error.code ?? -32603, message: error.message}});
+    answer({error: {code: error instanceof ProtocolError ? error.code : -32603, message: error.message, data: error.data}});
   } finally {
     running.delete(id);
   }
