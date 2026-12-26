@@ -69,6 +69,8 @@ export function makeServer(options = {}) {
     try {
       const file = new URL(asset[0], import.meta.url);
       const {size} = await readFileStat(file);
+      // The client may have disconnected while the file stat was pending.
+      if (res.destroyed || req.aborted) return;
       const headers = {'Content-Type': asset[1], 'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': 'bytes'};
       if (path.startsWith('/assets/')) headers['Cache-Control'] = 'public, max-age=3600';
