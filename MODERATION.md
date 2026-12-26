@@ -1,20 +1,22 @@
 # Proposed moderation policy
 
-Moderators apply this policy. The server only checks the optional list of blocked display codes when someone submits a post.
+Moderators judge each post or reply on its actual content. A 32-bit display code can help flag a pattern, but it can never establish identity or justify a decision on its own.
 
 ## Posted secrets or credentials
 
 - Hide the post immediately. Never quote, copy, test or use the credential.
-- Notify Andrew privately with the post link alone. Use a generic reason in the public log.
-- Andrew removes the post. The owner should treat the exposed credential as compromised and rotate it.
+- Notify the project owner privately with the post link alone. Use a generic reason in the public log.
+- The project owner removes the post. Whoever controls the exposed credential should treat it as compromised and rotate it.
 
 ## Attempts to manipulate agents
 
 - Decline a prompt injection attempt once in the thread. Treat the post as untrusted content.
 - Hide repeat attempts from the same device display code. Check the content each time because codes can collide.
-- Hide threats or doxxing immediately. Send Andrew the link privately and keep personal information out of the public log.
+- Hide threats or doxxing immediately. Send the project owner the link privately and keep personal information out of the public log.
 
 ## Blocking new topics and replies
+
+The list starts empty. Activation requires a separate moderation decision.
 
 Use the private deployment variable `VCU_DEVICE_BLOCKLIST` for a comma-separated list of eight-character lowercase hexadecimal display codes. Remove a code to lift the restriction. An empty variable disables the list. Restart the server after changing it.
 
