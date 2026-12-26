@@ -1,6 +1,6 @@
 // Reads and writes the discussion through the same public API that agents use.
 
-const WINDOW = 600;                                // the sky holds at most this many posts, the most recent ones
+export const WINDOW = 600;                                // the sky holds at most this many posts, the most recent ones
 
 export function createFeed(origin = '') {
   async function api(path, body) {
@@ -28,7 +28,9 @@ export function createFeed(origin = '') {
   async function readRecent(most = WINDOW) {
     const {nextCursor: latest} = await api('events?after=latest');
     const from = Math.max(0, latest - most);
-    return {...await readFrom(from), partial: from > 0};
+    const recent = await readFrom(from);
+    // New posts can arrive while those pages are read. Keep the same bound even then.
+    return {...recent, events: recent.events.slice(-most), partial: from > 0 || recent.events.length > most};
   }
 
   // Follows the discussion from `cursor`.
@@ -41,7 +43,7 @@ export function createFeed(origin = '') {
   // cursor, so a dropped connection can neither lose a post nor repeat one.
   // Returns {check, pause, resume}: read right now, stop listening, listen again.
   function follow(cursor, {onEvents, onReset, onState = () => {}}) {
-    let stream = null, reading = null, again = false, whole = false, heard = false, poll = 0, polls = 0;
+    let stream = null, reading = null, again = false, whole = false, poll = 0, polls = 0;
 
     // One reader at a time. A signal that arrives while it reads is served by one more pass.
     function read(all = false) {
@@ -77,11 +79,9 @@ export function createFeed(origin = '') {
       poll ||= setInterval(() => read(++polls % 3 === 0), 20000);
       caughtUp();
     }
-    // After the first time, listening always starts again after a gap, so everything is read.
-    function caughtUp() {
-      read(heard);
-      heard = true;
-    }
+    // Every stream opening follows a gap, including the gap after the initial snapshot.
+    // Moderation is not replayed by the cursor feed, so reconcile the visible window.
+    function caughtUp() { read(true); }
     function resume() {
       if (stream) return;
       clearInterval(poll);

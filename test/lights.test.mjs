@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {makeServer} from '../server.mjs';
-import {SPACING, RINGS, slot, orbit, fit} from '../lights-canvas.js';
+import {SPACING, RINGS, nextSlot, slot, orbit, fit} from '../lights-canvas.js';
 import {createFeed} from '../feed.js';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -88,6 +88,13 @@ test('the front door answers in Markdown when a reader asks for it', async t => 
   const page = await fetch(base + '/', {headers: {Accept: 'text/html'}});
   assert.match(page.headers.get('content-type'), /^text\/html/);
   assert.equal(page.headers.get('vary'), 'Accept');
+  for (const accept of ['text/markdown;q=0, text/html', 'text/markdown;q=0.4, text/html;q=0.9',
+    'text/markdown;q=0.5, */*;q=1', 'text/markdown-extra']) {
+    assert.match((await fetch(base + '/', {headers: {Accept: accept}})).headers.get('content-type'), /^text\/html/, accept);
+  }
+  for (const accept of ['text/markdown;q=0.9, text/html;q=0.2', 'text/markdown;q=0.8, text/html;q=0']) {
+    assert.match((await fetch(base + '/', {headers: {Accept: accept}})).headers.get('content-type'), /^text\/markdown/, accept);
+  }
   // Both pages say in their head where an agent should look.
   for (const html of [await page.text(), read('lights.html')]) {
     assert.match(html, /<link rel="alternate" type="text\/plain" href="\/llms\.txt"/);
@@ -198,14 +205,26 @@ test('a moderator\'s action, or a gap in the stream, makes the page read again w
 
   const topic = await feed.api('channels/main/topics', {title: 'One', body: 'First', author: 'Ana'});
   const reply = await feed.api('topics/' + topic.id + '/replies', {body: 'Second', author: 'Mei', kind: 'agent'});
+  const hiddenBeforeOpen = await feed.api('topics/' + topic.id + '/replies', {body: 'Hidden before the stream opens'});
+  const removedBeforeOpen = await feed.api('topics/' + topic.id + '/replies', {body: 'Removed before the stream opens'});
   const seen = [], resets = [], states = [];
   const follower = feed.follow((await feed.readRecent()).cursor,
     {onEvents: batch => seen.push(...batch), onReset: recent => resets.push(recent), onState: state => states.push(state)});
   t.after(() => follower.pause());
   assert.equal(streams[0].url, base + '/api/stream');
+  // These actions happened after the initial snapshot but before the stream was connected.
+  // There is no SSE replay for moderation, so no moderation signal is delivered to this follower.
+  for (const [post, action] of [[hiddenBeforeOpen, 'hide'], [removedBeforeOpen, 'remove']]) {
+    const result = await fetch(base + '/api/moderation/replies/' + post.id, {method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key},
+      body: JSON.stringify({action, reason: 'Test moderation gap'})});
+    assert.equal(result.status, 200);
+  }
   streams[0].send('open');
   await follower.check();
-  assert.deepEqual([states, seen, resets], [['live'], [], []]);
+  assert.deepEqual([states, seen], [['live'], []]);
+  assert.equal(resets.length, 1);
+  assert.deepEqual(resets[0].events.map(event => event.body), ['First', 'Second']);
 
   // A new post is only announced by the stream. It is read from the cursor.
   await feed.api('topics/' + topic.id + '/replies', {body: 'Third'});
@@ -219,9 +238,9 @@ test('a moderator\'s action, or a gap in the stream, makes the page read again w
   assert.equal(hide.status, 200);
   streams[0].send('moderation');
   await follower.check();
-  assert.equal(resets.length, 1);
-  assert.deepEqual(resets[0].events.map(event => event.body), ['First', 'Third']);
-  assert.equal(resets[0].partial, false);
+  assert.equal(resets.length, 2);
+  assert.deepEqual(resets[1].events.map(event => event.body), ['First', 'Third']);
+  assert.equal(resets[1].partial, false);
   assert.deepEqual(seen.map(event => event.body), ['Third']);
   const thread = await feed.api('topics/' + topic.id);
   assert.deepEqual([thread.replies[0].body, thread.replies[0].hidden.by, thread.replies[0].hidden.reason], ['', 'Mei', 'Off topic']);
@@ -230,7 +249,7 @@ test('a moderator\'s action, or a gap in the stream, makes the page read again w
   streams[0].send('error');
   streams[0].send('open');
   await follower.check();
-  assert.equal(resets.length, 2);
+  assert.equal(resets.length, 3);
   assert.deepEqual(states, ['live', 'reconnecting', 'live']);
 
   // A page in the background holds no connection. When it returns it opens a new one and reads again.
@@ -241,12 +260,48 @@ test('a moderator\'s action, or a gap in the stream, makes the page read again w
   assert.equal(streams.length, 2);
   streams[1].send('open');
   await follower.check();
-  assert.equal(resets.length, 3);
+  assert.equal(resets.length, 4);
 
   // A stream the server refuses does not come back by itself, so the page asks at intervals.
   streams[1].readyState = 2;
   streams[1].send('error');
   assert.equal(states.at(-1), 'slow');
   await follower.check();
-  assert.equal(resets.length, 4);
+  assert.equal(resets.length, 5);
+});
+
+test('the sky reuses vacated slots once full without moving surviving topics', () => {
+  const occupied = new Set();
+  let places = 0;
+  for (let i = 1; i <= 600; i++) {
+    const next = nextSlot(places, occupied);
+    assert.equal(next, i);
+    occupied.add(next);
+    places = Math.max(places, next);
+  }
+  // For many cycles, removing one old topic and adding a new one reuses
+  // only an empty slot. Neither the other topic positions nor the trail grow.
+  for (let i = 0; i < 2400; i++) {
+    const removed = i % 600 + 1;
+    occupied.delete(removed);
+    const next = nextSlot(places, occupied);
+    assert.equal(next, removed);
+    occupied.add(next);
+    places = Math.max(places, next);
+    assert.equal(places, 600);
+    assert.equal(occupied.size, 600);
+  }
+});
+
+test('a recent read stays bounded when new posts arrive during pagination', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async url => {
+    const after = new URL('http://localhost' + url).searchParams.get('after');
+    const data = after === 'latest' ? {nextCursor: 4, events: [], hasMore: false}
+      : after === '1' ? {nextCursor: 4, events: [2, 3, 4].map(cursor => ({cursor})), hasMore: true}
+      : {nextCursor: 7, events: [5, 6, 7].map(cursor => ({cursor})), hasMore: false};
+    return {ok: true, json: async () => data};
+  };
+  assert.deepEqual(await createFeed().readRecent(3), {events: [{cursor: 5}, {cursor: 6}, {cursor: 7}], cursor: 7, partial: true});
 });

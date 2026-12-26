@@ -6,6 +6,8 @@
 // their topic on one of four rings. A light keeps its place while the whole sky
 // turns slowly.
 
+import {WINDOW} from './feed.js';
+
 export const SPACING = 120;                        // world units: no two topics stand closer than this
 export const RINGS = [.17, .27, .37, .47];         // reply orbits, as a share of SPACING
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -18,6 +20,15 @@ const FLIGHT = 900;                                // milliseconds from the door
 const NEXT = {next: true};                         // the empty place where the next topic will land
 
 // Where the nth topic stands, counting outwards from 1.
+// Grow at the edge until the window's capacity, then reuse vacated slots without
+// moving surviving topics. The spiral and its trail cannot grow forever.
+export function nextSlot(places, occupied) {
+  if (places >= WINDOW) {
+    for (let n = 1; n <= places; n++) if (!occupied.has(n)) return n;
+  }
+  return places + 1;
+}
+
 export function slot(n) {
   const radius = STEP * Math.sqrt(n + CLEAR), angle = n * GOLDEN_ANGLE;
   return {x: radius * Math.cos(angle), y: radius * Math.sin(angle), radius};
@@ -157,12 +168,14 @@ export function createLights(canvas, {stage, onPick = () => {}, onNext = () => {
   const view = {w: 1, h: 1, scale: 1, cx: 0, cy: 0, rx: 1, ry: 1, tilt: .5};
   const spot = {x: NaN, y: NaN, shown: 0};         // where the next-light ring was last drawn
   let turn = -.9, spin = 0, reach = 0, zoom = 0;
-  let places = 0;                                  // places given out; one stays empty if its topic is taken down
+  let places = 0, next = 1;                       // allocated places, including gaps until the window fills
   let clock = 0;                                   // seconds the sky has spent moving
   let chosen = null, hover = null, marked = null, recent = [], named = new Set(), trail = new Path2D();
   let pointer = null, drag = null, request = 0, running = false, previous = 0, loaded = false;
 
+  const available = () => nextSlot(places, new Set([...topics.values()].map(topic => topic.position)));
   function measure() {
+    next = available();
     reach = slot(places + 1).radius + SPACING * .75;
     // Name the few systems most recently active; more names would crowd a full sky.
     recent = [...topics.values()].sort((a, b) => b.latest - a.latest);
@@ -197,7 +210,9 @@ export function createLights(canvas, {stage, onPick = () => {}, onNext = () => {
     for (const event of events) {
       let topic = topics.get(event.topicId);
       if (!topic) {
-        topic = {id: event.topicId, ...slot(++places), name: short(event.title, 30).toUpperCase(), rings: new Set(), latest: 0, since: born + FLIGHT, shown: 0};
+        const position = available();
+        places = Math.max(places, position);
+        topic = {id: event.topicId, position, ...slot(position), name: short(event.title, 30).toUpperCase(), rings: new Set(), latest: 0, since: born + FLIGHT, shown: 0};
         topics.set(event.topicId, topic);
       }
       topic.latest = Math.max(topic.latest, event.cursor);
@@ -411,7 +426,7 @@ export function createLights(canvas, {stage, onPick = () => {}, onNext = () => {
 
     // The empty place where the next topic will land, once the sky knows what it holds.
     if (loaded) {
-      const open = slot(places + 1), beat = still ? .5 : .5 + .5 * Math.sin(time * 2.2);
+      const open = slot(next), beat = still ? .5 : .5 + .5 * Math.sin(time * 2.2);
       Object.assign(spot, place(open.x, open.y));
       ctx.strokeStyle = '#e4fdff';
       ctx.lineWidth = 1.5;
