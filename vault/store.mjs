@@ -39,6 +39,14 @@ export function openVaultStore(path, keys, activeVersion) {
       SELECT name FROM vault_records WHERE project = ? AND env = ? ORDER BY name
     `);
 
+    // A single bound JSON array keeps grant sizes independent of SQLite's
+    // parameter limit. Only matching names cross the database boundary.
+    const scopedNames = db.prepare(`
+      SELECT name FROM vault_records
+      WHERE project = ? AND env = ? AND name IN (SELECT value FROM json_each(?))
+      ORDER BY name
+    `);
+
     return {
       put(location, value) {
         const target = address(location);
@@ -60,6 +68,15 @@ export function openVaultStore(path, keys, activeVersion) {
       list(project, env) {
         for (const id of [project, env]) validateId(id);
         return names.all(project, env).map(row => row.name);
+      },
+
+      listAllowed(project, env, allowed) {
+        validateId(project);
+        validateId(env);
+        if (!Array.isArray(allowed)) throw new Error('Invalid vault address');
+        const ids = [...allowed];
+        for (const name of ids) validateId(name);
+        return scopedNames.all(project, env, JSON.stringify(ids)).map(row => row.name);
       },
 
       close() {
