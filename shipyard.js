@@ -269,7 +269,15 @@ $('issue').onclick = () => { go('workbench'); bench.issue(); };
 $('change').onclick = () => { go('workbench'); bench.change(); };
 $('closePanel').onclick = () => go(null);
 function anthemButton() {
-  const playing = Boolean(anthemTrack && !anthemTrack.paused && !anthemTrack.ended);
+  if (anthemTrack && anthemTrack.ended) {
+    anthemTrack = null;
+    $('audio').setAttribute('aria-pressed',String(audio));
+    $('audio').setAttribute('aria-label','World sounds');
+    $('audio').title = 'World sounds';
+    $('audio').querySelector('use').setAttribute('href',audio ? '#speaker' : '#mute');
+    return;
+  }
+  const playing = Boolean(anthemTrack && !anthemTrack.paused);
   $('audio').setAttribute('aria-pressed',String(playing));
   $('audio').setAttribute('aria-label',playing ? 'Pause anthem' : 'Resume anthem');
   $('audio').title = playing ? 'Pause anthem' : 'Resume anthem';
