@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {once} from 'node:events';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openPilot} from '../vault/hosted/database.mjs';
+import {pilotServer} from '../vault/hosted/server.mjs';
+import {makeServer} from '../server.mjs';
+
+const note = 'DEMO_NOTE';
+const call = (name, args = {}) => ({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}});
+const write = call('set_secret', {name: note, value: 'synthetic-blue'});
+const read = call('get_secret', {name: note});
+const key = randomBytes(32);
+const origin = 'https://pilot.invalid';
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'pilot-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  return join(dir, 'pilot.db');
+}
+
+test('per-agent scopes, expiry and revocation survive restart', t => {
+  const path = fixture(t);
+  const db = openPilot(path, key);
+  const writer = db.issue('writer', [note], true);
+  const reader = db.issue('reader', [note]);
+  const other = db.issue('other', ['DEMO_TOKEN']);
+  assert.equal(db.execute(reader, write).body.result.isError, true);
+  assert.equal(db.execute(writer, write).body.result.content[0].text, 'Saved.');
+  assert.equal(db.execute(reader, read).body.result.content[0].text, 'synthetic-blue');
+  assert.equal(db.execute(other, read).body.result.isError, true);
+  assert.equal(db.execute(other, call('list_secrets')).body.result.content[0].text, '[]');
+  for (const args of [{name: note, value: 'synthetic-CANARY'}, {name: note, value: 'synthetic-blue', env: 'other'}]) {
+    assert.equal(db.execute(writer, call('set_secret', args)).body.result.isError, true);
+  }
+  db.revoke('writer');
+  db.close();
+  const reopened = openPilot(path, key);
+  t.after(() => reopened.close());
+  assert.equal(reopened.execute(writer, write).status, 401);
+  assert.equal(reopened.execute(reader, read).status, 200);
+  const sql = new DatabaseSync(path);
+  sql.exec('UPDATE grants SET expires=0');
+  assert.equal(reopened.execute(reader, read).status, 401);
+  assert.ok(sql.prepare("SELECT count(*) AS n FROM receipts WHERE outcome='denied'").get().n >= 5);
+  sql.close();
+  const bytes = readFileSync(path);
+  for (const sensitive of [key, writer, reader, 'synthetic-blue', 'CANARY']) assert.ok(!bytes.includes(sensitive));
+});
+
+test('restore encrypted snapshot offline and clear historical grants before serving', t => {
+  const path = fixture(t);
+  const db = openPilot(path, key);
+  const token = db.issue('agent', [note], true);
+  db.execute(token, write);
+  const sql = new DatabaseSync(path);
+  sql.prepare('VACUUM INTO ?').run(path + '.bak');
+  sql.close();
+  db.revoke('agent');
+  db.close();
+  assert.throws(() => openPilot(path + '.bak', randomBytes(32)), /Cannot verify/);
+  const restored = openPilot(path + '.bak', key);
+  t.after(() => restored.close());
+  restored.invalidateAll();
+  assert.equal(restored.execute(token, read).status, 401);
+  const fresh = restored.issue('agent', [note]);
+  assert.equal(restored.execute(fresh, read).body.result.content[0].text, 'synthetic-blue');
+});
+
+test('private HTTP MCP authenticates each call and fails closed', async t => {
+  const db = openPilot(':memory:', key);
+  const token = db.issue('agent', [note], true);
+  const server = pilotServer(db, origin).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); db.close(); });
+  const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
+  const send = (body, headers = {}) => fetch(url, {method: 'POST', body: JSON.stringify(body),
+    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...headers}});
+  assert.equal((await send(write, {Authorization: ''})).status, 401);
+  assert.equal((await send(write, {Origin: 'https://other.invalid'})).status, 403);
+  assert.equal((await send(write, {Authorization: 'Bearer ' + 'x'.repeat(43)})).status, 401);
+  assert.equal((await send('x'.repeat(17000))).status, 413);
+  const init = await send({jsonrpc: '2.0', id: 1, method: 'initialize',
+    params: {protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'test', version: '1'}}});
+  assert.equal((await init.json()).result.serverInfo.name, 'vcu-vault-pilot');
+  assert.equal((await send({jsonrpc: '2.0', method: 'notifications/initialized'})).status, 202);
+  assert.equal((await send(write)).status, 200);
+  const result = await send(read);
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.equal((await result.json()).result.content[0].text, 'synthetic-blue');
+  db.revoke('agent');
+  assert.equal((await send(read)).status, 401);
+});
+
+test('public site excludes hosted files', async t => {
+  const server = makeServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  for (const name of ['protocol.mjs', 'server.mjs', 'database.mjs', 'start.mjs', 'pilot.sqlite']) {
+    assert.equal((await fetch('http://127.0.0.1:' + server.address().port + '/vault/hosted/' + name)).status, 404);
+  }
+});

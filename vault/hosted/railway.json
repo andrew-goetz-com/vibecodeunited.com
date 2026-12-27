@@ -1,0 +1,10 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "deploy": {
+    "startCommand": "node vault/hosted/start.mjs",
+    "healthcheckPath": "/healthz",
+    "healthcheckTimeout": 60,
+    "sleepApplication": true,
+    "numReplicas": 1
+  }
+}
