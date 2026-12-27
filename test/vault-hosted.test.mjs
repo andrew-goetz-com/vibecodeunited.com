@@ -46,7 +46,7 @@ test('per-agent scopes, expiry and revocation survive restart', t => {
   const sql = new DatabaseSync(path);
   sql.exec('UPDATE grants SET expires=0');
   assert.equal(reopened.execute(reader, read).status, 401);
-  assert.ok(sql.prepare("SELECT count(*) AS n FROM receipts WHERE outcome='denied'").get().n >= 5);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM receipts WHERE outcome='denied'").get().n, 4);
   sql.close();
   const bytes = readFileSync(path);
   for (const sensitive of [key, writer, reader, 'synthetic-blue', 'CANARY']) assert.ok(!bytes.includes(sensitive));
@@ -103,4 +103,66 @@ test('public site excludes hosted files', async t => {
   for (const name of ['protocol.mjs', 'server.mjs', 'database.mjs', 'start.mjs', 'pilot.sqlite']) {
     assert.equal((await fetch('http://127.0.0.1:' + server.address().port + '/vault/hosted/' + name)).status, 404);
   }
+});
+
+test('invalid bearer requests leave SQLite unchanged and never need a writer lock', async t => {
+  const path = fixture(t);
+  const db = openPilot(path, key);
+  const expired = db.issue('expired', [note]);
+  const revoked = db.issue('revoked', [note]);
+  db.revoke('revoked');
+  const sql = new DatabaseSync(path);
+  sql.exec('UPDATE grants SET expires=0');
+  const server = pilotServer(db, origin).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); sql.close(); db.close(); });
+  const before = readFileSync(path);
+  sql.exec('BEGIN IMMEDIATE');
+  for (const token of [expired, revoked, ...Array.from({length: 128}, () => randomBytes(32).toString('base64url'))]) {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/mcp', {
+      method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
+      body: JSON.stringify(write),
+    });
+    assert.equal(response.status, 401);
+  }
+  sql.exec('ROLLBACK');
+  for (let i = 0; i < 512; i++) assert.equal(db.execute('x'.repeat(43), read).status, 401);
+  assert.deepEqual(readFileSync(path), before);
+});
+
+test('rolling quotas persist across reopen and isolate agents up to the global cap', t => {
+  const path = fixture(t);
+  let db = openPilot(path, key);
+  t.after(() => db.close());
+  const agents = ['first','second','third','fourth','fifth'].map(actor => db.issue(actor, [note]));
+  for (const token of agents.slice(0, 4)) {
+    for (let n = 0; n < 30; n++) assert.equal(db.execute(token, write).status, 200);
+    assert.equal(db.execute(token, read).status, 429);
+  }
+  db.close();
+  db = openPilot(path, key);
+  assert.equal(db.execute(agents[4], read).status, 429);
+  const sql = new DatabaseSync(path);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM receipts').get().n, 125);
+  sql.exec('UPDATE receipts SET at=at-61000');
+  assert.equal(db.execute(agents[4], read).status, 200);
+  sql.close();
+});
+
+test('receipt retention and failed dispatch never log stored content', t => {
+  const path = fixture(t);
+  const db = openPilot(path, key);
+  const sql = new DatabaseSync(path);
+  t.after(() => { sql.close(); db.close(); });
+  sql.exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1100)
+    INSERT INTO receipts SELECT 0, NULL, 'old', NULL, 'ok' FROM n`);
+  const token = db.issue('writer', [note], true);
+  db.execute(token, write);
+  sql.exec("UPDATE records SET body='CANARY'");
+  assert.deepEqual(db.execute(token, read), {status: 503});
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM receipts').get().n, 1024);
+  const latest = sql.prepare('SELECT * FROM receipts ORDER BY rowid DESC LIMIT 1').get();
+  assert.equal(latest.outcome, 'failed');
+  assert.equal(latest.action, 'get_secret');
+  assert.doesNotMatch(JSON.stringify(latest), /CANARY/);
 });

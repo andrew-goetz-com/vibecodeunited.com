@@ -17,7 +17,9 @@ Run from a private interactive service terminal. Issue prints a token once to a 
     node vault/hosted/start.mjs revoke agent-one
     node vault/hosted/start.mjs invalidate-all
 
-Only a token digest is stored. Each call checks the current grant inside the same SQLite write transaction as the tool operation and receipt. Revocation applies to the next transaction. Receipts have timestamp, agent, operation, permitted name and outcome. No raw inputs, token or value. Transport rejections before dispatch are not recorded. Monitor disk usage and restrict ingress to trusted clients. No background poller is required.
+Only a token digest is stored. Each call checks the current grant inside the same SQLite write transaction as the tool operation and receipt. Revocation applies to the next transaction. Receipts have timestamp, agent, operation, permitted name and outcome. No raw inputs, token or value. Unknown, expired and revoked credentials return 401 without persistent writes. The service admits 30 authenticated requests per agent and 120 overall in a rolling 60 seconds, counting protocol calls, denials and operation failures. Excess calls return 429 without new receipts. The latest 1,024 receipts persist across restarts, including owner operations. Older history is discarded and SQLite can reuse its pages. This limits rows, not the database file size in bytes. Transport rejections before dispatch are not recorded.
+
+These controls cannot stop unauthenticated traffic from waking the app. Keep ingress private pending separate verification of upstream access controls and request limits. Monitor disk usage. No background poller is required.
 
 ## Recovery drill
 

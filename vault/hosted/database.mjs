@@ -22,6 +22,7 @@ export function openPilot(path, key) {
     CREATE TABLE IF NOT EXISTS receipts (
       at INTEGER, actor TEXT, action TEXT, name TEXT, outcome TEXT
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS receipts_time ON receipts(at);
     CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY, proof TEXT) STRICT;
   `);
   const proof = {...scope, name: 'pilot-key-check'};
@@ -48,8 +49,20 @@ export function openPilot(path, key) {
       throw error;
     }
   }
+  const lookup = db.prepare('SELECT * FROM grants WHERE digest=? AND expires>?');
+  const recent = db.prepare(`
+    SELECT count(*) AS total, count(*) FILTER (WHERE actor=?) AS agent
+    FROM receipts WHERE at>? AND action NOT IN ('issue','revoke','invalidate-all')
+  `);
+  const trim = db.prepare(`
+    DELETE FROM receipts WHERE rowid <= (
+      SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 1 OFFSET 1024
+    )
+  `);
+  trim.run();
   function receipt(actor, action, name, outcome) {
     db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(Date.now(), actor, action, name, outcome);
+    trim.run();
   }
 
   // The database has exactly one project and environment. Bind both to each
@@ -80,7 +93,7 @@ export function openPilot(path, key) {
 
   return {
     issue(actor, allowed, write = false) {
-      if (!/^[a-z][a-z0-9-]{0,31}$/.test(actor) || typeof actor !== 'string' ||
+      if (typeof actor !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(actor) ||
           !Array.isArray(allowed) || !allowed.length || !allowed.every(n => names.includes(n)) ||
           typeof write !== 'boolean') throw new Error('Invalid grant');
       const token = randomBytes(32).toString('base64url');
@@ -98,21 +111,34 @@ export function openPilot(path, key) {
       });
     },
     execute(token, request) {
+      // Reject unknown and expired credentials before taking a writer lock.
+      const hash = digest(token);
+      if (!lookup.get(hash, Date.now())) return {status: 401};
       return transaction(() => {
-        const row = db.prepare('SELECT * FROM grants WHERE digest=? AND expires>?').get(digest(token), Date.now());
-        if (!row) {
-          receipt(null, 'authenticate', null, 'denied');
-          return {status: 401};
-        }
-        const grant = {names: JSON.parse(row.allowed), write: row.writable === 1};
-        const actions = grant.write ? ['list', 'get', 'put'] : ['list', 'get'];
-        const {access, revoke} = grantVaultAccess(store, {...scope, names: grant.names, actions});
+        const now = Date.now();
+        const row = lookup.get(hash, now);
+        if (!row) return {status: 401};
+        // Count admitted calls, including failures. No token-indexed memory or
+        // extra rows for throttled requests. Reissuing a token preserves limits.
+        const usage = recent.get(row.actor, now - 60000);
+        if (usage.agent >= 30 || usage.total >= 120) return {status: 429};
         const audit = {action: 'protocol', name: null, outcome: 'ok'};
+        db.exec('SAVEPOINT operation');
+        let body;
         try {
-          const body = dispatch(request, grant, access, audit);
-          receipt(row.actor, audit.action, audit.name, body?.error ? 'failed' : audit.outcome);
-          return {status: body ? 200 : 202, body};
-        } finally { revoke(); }
+          const grant = {names: JSON.parse(row.allowed), write: row.writable === 1};
+          const actions = grant.write ? ['list', 'get', 'put'] : ['list', 'get'];
+          const {access, revoke} = grantVaultAccess(store, {...scope, names: grant.names, actions});
+          try { body = dispatch(request, grant, access, audit); }
+          finally { revoke(); }
+        } catch {
+          db.exec('ROLLBACK TO operation; RELEASE operation');
+          receipt(row.actor, audit.action, audit.name, 'failed');
+          return {status: 503};
+        }
+        db.exec('RELEASE operation');
+        receipt(row.actor, audit.action, audit.name, body?.error ? 'failed' : audit.outcome);
+        return {status: body ? 200 : 202, body};
       });
     },
     invalidateAll() {
