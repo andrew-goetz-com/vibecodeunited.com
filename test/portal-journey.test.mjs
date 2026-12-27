@@ -44,21 +44,21 @@ test('one click starts a responsive continuous opening; silent, skip and reduced
     const document = new Element(); document.querySelector=get;
     document.documentElement=root;document.hidden=false;
     const window = new Element();
-    let changes=()=>{}, playCalls=0;
+    let changes=()=>{}, playCalls=0, assigned=null; const stored={};
     const anthem={available:true,playing:false,muted:false,onChange:fn=>changes=fn,
       stop(){this.playing=false;changes()}, pause(){this.playing=false;changes()},
       setMuted(v){this.muted=v;changes()}, play(){this.playing=true;playCalls++;changes()},
       sample(){return 0},toggle(){}};
     const requestAnimationFrame=fn=>{const id=nextId++;frames.set(id,fn);return id};
-    const sandbox={document,window,location:{hash:'#test'},scrollY:0,devicePixelRatio:1,
+    const sandbox={document,window,location:{hash:'#test',assign:url=>assigned=url},scrollY:0,devicePixelRatio:1,
       matchMedia:q=>({matches:q.includes('reduced')?reduced:false,addEventListener(){}}),
       performance:{now:()=>now},requestAnimationFrame,cancelAnimationFrame:id=>frames.delete(id),
       createScene:()=>({lost:false,draw:v=>draws.push(v)}),createAnthem:()=>anthem,INTRO_SECONDS:14.4,
-      sessionStorage:{setItem(){}},setTimeout(){},clearTimeout(){},getComputedStyle:()=>({objectPosition:'50% 50%'})};
+      sessionStorage:{setItem:(k,v)=>stored[k]=v},setTimeout(){},clearTimeout(){},getComputedStyle:()=>({objectPosition:'50% 50%'})};
     const code=readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'');
     runInNewContext(code,sandbox);
     const step=ms=>{now+=ms;const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn(now));};
-    return {get,step,draws,playCalls:()=>playCalls};
+    return {get,step,draws,playCalls:()=>playCalls,assigned:()=>assigned,stored};
   }
   const x=boot();
   assert.equal(x.get('#film').open,true);
@@ -81,7 +81,10 @@ test('one click starts a responsive continuous opening; silent, skip and reduced
   assert.ok(x.draws.at(-1).travel>before);
   assert.equal(x.get('#film').open,true);
   x.step(2500);
-  assert.equal(x.get('#film').open,false);
+  // The completed flight lands in the shipyard world, arrival flag set.
+  assert.equal(x.assigned(),'/shipyard');
+  assert.equal(x.stored['vcu-arriving'],'1');
+  x.get('#film').close();
   x.get('#watch').fire('click');
   x.get('#volume').fire('click');
   assert.equal(x.playCalls(),0);
