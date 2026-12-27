@@ -294,4 +294,10 @@ document.addEventListener('visibilitychange',() => { animate(); connect(); });
 window.addEventListener('pagehide',() => { clearInterval(timer); source?.close(); });
 window.addEventListener('pageshow',e => { if (e.persisted) connect(); });
 restore();
+try {
+  if (sessionStorage.getItem('vcu-arriving')) {
+    sessionStorage.removeItem('vcu-arriving');
+    if (mode === 'world' && motion) document.body.classList.add('arriving');
+  }
+} catch {}
 connect();
