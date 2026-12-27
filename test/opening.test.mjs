@@ -60,4 +60,18 @@ test('cinematic landing and media', async t => {
     assert.match(script, /pointermove/);
     assert.doesNotMatch(script, /wheel|ArrowUp/);
   });
+
+  await t.test('the opening flight dives into the shipyard world', async () => {
+    const script = await (await fetch(base+'/app.js')).text();
+    assert.match(script, /const dive = ease\(12\.4,INTRO_SECONDS,t\)/);
+    assert.match(script, /sessionStorage\.setItem\('vcu-arriving', '1'\)/);
+    assert.match(script, /location\.assign\('\/shipyard'\)/);
+    assert.match(html, /rel="prefetch" href="\/shipyard"/);
+    const yard = await (await fetch(base+'/shipyard.js')).text();
+    assert.match(yard, /vcu-arriving/);
+    assert.match(yard, /classList\.add\('arriving'\)/);
+    const css = await (await fetch(base+'/shipyard.css')).text();
+    assert.match(css, /body\.arriving #vista\{animation:descend/);
+    assert.match(css, /prefers-reduced-motion:reduce/);
+  });
 });
