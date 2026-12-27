@@ -264,13 +264,24 @@ function render(now) {
   const x = w*(.5 + look[0]*.46), y = h*(.5 - look[1]*.42);
   glow(ctx,x,y,Math.max(40,h*.18),'#24b8dc20');
   if (phase === 'journey') {
-    const crossing = ease(12.2,INTRO_SECONDS,t);
-    // Match the end frame to the same view behind the dialog.
-    film.style.setProperty('--cross', ease(12.45, INTRO_SECONDS - .08, t));
-    film.style.setProperty('--approach', 1 + .64 * (1 - crossing));
+    const crossing = ease(11.6,13.1,t);
+    // The world rises, then the camera banks toward the shipyard island
+    // (right of frame) and dives in, so the plaza arrival continues the
+    // same flight instead of cutting to a new page cold.
+    const dive = ease(12.4,INTRO_SECONDS,t);
+    film.style.setProperty('--cross', crossing);
+    film.style.setProperty('--dive', dive);
+    film.style.setProperty('--approach', (1 + .64 * (1 - crossing)) * (1 + 1.9 * dive * dive));
+    film.style.setProperty('--origin-x', (50 + 33 * dive) + '%');
+    film.style.setProperty('--origin-y', (36 - 4 * dive) + '%');
     if (crossing > 0) {
-      ctx.globalAlpha = crossing*.46;
+      ctx.globalAlpha = crossing*.4;
       glow(ctx,w*.5,h*.5,Math.max(w,h)*1.2,'#aefeff');
+    }
+    if (dive > 0) {
+      // Warm harbor light swells as we descend toward the yard.
+      ctx.globalAlpha = dive*.5;
+      glow(ctx,w*.83,h*.32,Math.max(w,h)*.9,'#ffd9a0');
     }
   }
   ctx.restore();
@@ -333,6 +344,11 @@ function beginJourney() {
   elapsed = 0;
   invitation.hidden = true;
   caption.hidden = false;
+  for (const [rel, href, as] of [['prefetch','/shipyard','document'],['prefetch','/assets/harbor-sky.webp','image']]) {
+    const link = document.createElement('link');
+    link.rel = rel; link.href = href; link.as = as;
+    document.head.append(link);
+  }
   film.classList.add('is-journey');
   // The only gesture starts audio if it was left enabled. A muted visitor
   // gets the same visuals without an unwanted audio download/playback.
@@ -347,8 +363,19 @@ function finish(complete) {
   cancelAnimationFrame(frame);
   if (!complete || anthem.muted) anthem.stop();
   try { sessionStorage.setItem('vcu-seen', '1'); } catch {}
+  if (complete && !motion.matches) {
+    // The opening flight lands in the world: hand the arrival to the
+    // shipyard so its camera descent continues this dive.
+    try {
+      sessionStorage.setItem('vcu-arriving', '1');
+      if (anthem.playing && !anthem.muted) {
+        sessionStorage.setItem('vcu-anthem', JSON.stringify({at: anthem.currentTime, when: Date.now()}));
+      }
+    } catch {}
+    location.assign('/shipyard');
+    return;
+  }
   film.close();
-  root.classList.toggle('landed', Boolean(complete && !motion.matches));
   updatePlayer();
   if (originalFocus) originalFocus.focus({preventScroll:true});
   else $('#main').focus({preventScroll:true});
@@ -360,6 +387,15 @@ function lookAt(event) {
 }
 film.addEventListener('pointermove',lookAt);
 film.addEventListener('pointerleave',() => { targetLook = [0,0]; });
+window.addEventListener('pageshow', event => {
+  // Back/forward-cache restore after the shipyard landing: never leave
+  // the visitor trapped behind the frozen opening dialog.
+  if (event.persisted && film.open && phase === 'site') {
+    film.close();
+    updatePlayer();
+    $('#main').focus({preventScroll:true});
+  }
+});
 watch.addEventListener('click', () => showOpening(true));
 enter.addEventListener('click', beginJourney);
 skip.addEventListener('click', () => finish(false));

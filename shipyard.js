@@ -12,7 +12,7 @@ const views = new Map(all('#modes [data-view]').map(link => [link.dataset.view,{
 }]));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSoundscape();
-let motion = !reduced.matches, audio = false, overview = false;
+let motion = !reduced.matches, audio = false, overview = false, anthemTrack = null;
 let mode, panel, topic = null, focusBefore, crew, bench, scene, loading;
 let events = [], live = false, available = false;
 let source, timer;
@@ -268,7 +268,30 @@ $('post').onclick = () => { go('forum',null); crew.compose(); };
 $('issue').onclick = () => { go('workbench'); bench.issue(); };
 $('change').onclick = () => { go('workbench'); bench.change(); };
 $('closePanel').onclick = () => go(null);
+function anthemButton() {
+  if (anthemTrack && anthemTrack.ended) {
+    anthemTrack = null;
+    $('audio').setAttribute('aria-pressed',String(audio));
+    $('audio').setAttribute('aria-label','World sounds');
+    $('audio').title = 'World sounds';
+    $('audio').querySelector('use').setAttribute('href',audio ? '#speaker' : '#mute');
+    return;
+  }
+  const playing = Boolean(anthemTrack && !anthemTrack.paused);
+  $('audio').setAttribute('aria-pressed',String(playing));
+  $('audio').setAttribute('aria-label',playing ? 'Pause anthem' : 'Resume anthem');
+  $('audio').title = playing ? 'Pause anthem' : 'Resume anthem';
+  $('audio').querySelector('use').setAttribute('href',playing ? '#speaker' : '#mute');
+}
 $('audio').onclick = () => {
+  if (anthemTrack && !anthemTrack.ended) {
+    // The resumed anthem owns the sound control until it finishes, so
+    // the two tracks never compete.
+    if (anthemTrack.paused) anthemTrack.play().catch(() => {});
+    else anthemTrack.pause();
+    anthemButton();
+    return;
+  }
   audio = sound.enable(!audio);
   $('audio').setAttribute('aria-pressed',String(audio));
   $('audio').querySelector('use').setAttribute('href',audio ? '#speaker' : '#mute');
@@ -294,4 +317,24 @@ document.addEventListener('visibilitychange',() => { animate(); connect(); });
 window.addEventListener('pagehide',() => { clearInterval(timer); source?.close(); });
 window.addEventListener('pageshow',e => { if (e.persisted) connect(); });
 restore();
+try {
+  if (sessionStorage.getItem('vcu-arriving')) {
+    sessionStorage.removeItem('vcu-arriving');
+    if (mode === 'world' && motion) document.body.classList.add('arriving');
+  }
+  // Anthem continuity: resume the opening track where the flight left it.
+  const handoff = JSON.parse(sessionStorage.getItem('vcu-anthem') || 'null');
+  sessionStorage.removeItem('vcu-anthem');
+  const fresh = handoff && Number.isFinite(handoff.at) && Number.isFinite(handoff.when) &&
+    Date.now() - handoff.when < 30000 && handoff.at + (Date.now() - handoff.when) / 1000 < 89;
+  if (fresh && typeof Audio === 'function') {
+    anthemTrack = new Audio('/assets/Through_the_Threshold.wav');
+    anthemTrack.currentTime = handoff.at + (Date.now() - handoff.when) / 1000;
+    for (const event of ['play','pause','ended']) anthemTrack.addEventListener(event, anthemButton);
+    anthemButton();
+    // If autoplay policy denies the resume, the sound button is the
+    // explicit resume control; nothing plays on an unrelated gesture.
+    anthemTrack.play().catch(anthemButton);
+  }
+} catch {}
 connect();
