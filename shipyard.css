@@ -193,3 +193,11 @@ h2{font-size:21px;font-weight:680;letter-spacing:-.035em}
   @keyframes arrive{from{opacity:0;transform:translateY(10px)}}
   @keyframes land{from{opacity:0}}
 }
+
+/* Arrival from the opening flight: the camera descends out of the sky
+   into the plaza, continuing the dive toward the shipyard island. */
+@keyframes descend{from{transform:scale(1.38) translateY(-5%) rotate(1.2deg);filter:brightness(1.3) saturate(1.25) blur(7px)}55%{filter:brightness(1.12) saturate(1.12) blur(2px)}to{transform:none;filter:none}}
+@keyframes settle{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+body.arriving #vista{animation:descend 2.6s cubic-bezier(.16,.72,.24,1) both;transform-origin:72% 30%}
+body.arriving header,body.arriving #location,body.arriving #tools,body.arriving #latest{animation:settle 1.1s .85s cubic-bezier(.2,.8,.3,1) backwards}
+@media (prefers-reduced-motion:reduce){body.arriving #vista,body.arriving header,body.arriving #location,body.arriving #tools,body.arriving #latest{animation:none}}
