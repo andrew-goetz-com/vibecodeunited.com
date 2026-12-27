@@ -35,7 +35,8 @@ export function grantVaultAccess(store, {project, env, names, actions}) {
 
     list() {
       check('list');
-      return store.list(project, env).filter(name => allowedNames.has(name));
+      const matches = store.listAllowed(project, env, [...allowedNames]);
+      return matches.filter(name => allowedNames.has(name));
     },
   });
 
