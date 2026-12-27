@@ -19,6 +19,8 @@ test('a grant pins its namespace and filters names against real storage', t => {
   const {access} = grantVaultAccess(store, {...scope, actions: ['get', 'put', 'list']});
   assert.deepEqual(access.list(), []);
   assert.equal(access.get(target.name), null);
+  assert.throws(() => access.put(target.name, {value: 'synthetic'}), {message: 'Invalid secret text'});
+  assert.equal(access.get(target.name), null);
   access.put(target.name, 'synthetic');
   assert.equal(access.get(target.name), 'synthetic');
   assert.deepEqual(access.list(), [target.name]);
@@ -34,7 +36,7 @@ test('each action needs its own permission before storage is touched', () => {
   const store = {
     get() { return 'synthetic'; },
     put() {},
-    list() { return [target.name]; },
+    listAllowed() { return [target.name]; },
   };
   for (const action of ['list', 'get', 'put']) {
     const {access} = grantVaultAccess(store, {...scope, actions: [action]});
@@ -88,4 +90,33 @@ test('access module and tests stay outside public static routes', async t => {
     const response = await fetch('http://127.0.0.1:' + server.address().port + path);
     assert.equal(response.status, 404);
   }
+});
+
+test('SQLite returns only exact allowed names, ordered and unique', t => {
+  const store = openVaultStore(':memory:', new Map([[1, randomBytes(32)]]), 1);
+  t.after(() => store.close());
+  for (const name of ['A', 'a', 'Z', 'PRIVATE']) store.put({...target, name}, 'synthetic');
+  store.put({...target, env: 'prod', name: 'OTHER'}, 'synthetic');
+  store.put({...target, project: 'other', name: 'OTHER'}, 'synthetic');
+  const list = names => store.listAllowed(target.project, target.env, names);
+  assert.deepEqual(list(['Z', 'OTHER', 'A', 'A', 'missing']), ['A', 'Z']);
+  assert.deepEqual(list([]), []);
+  for (const invalid of [undefined, null, 'A', ['A', '*'], ['A', null]]) {
+    assert.throws(() => list(invalid), {message: 'Invalid vault address'});
+  }
+});
+
+test('list passes only the original scope to storage and checks its results', () => {
+  const names = [target.name];
+  const store = {
+    listAllowed(project, env, allowed) {
+      assert.deepEqual({project, env, names: allowed}, scope);
+      allowed.push('PRIVATE');
+      return allowed;
+    },
+  };
+  const {access} = grantVaultAccess(store, {...scope, names, actions: ['list']});
+  names.push('OTHER');
+  assert.deepEqual(access.list(), [target.name]);
+  assert.deepEqual(access.list(), [target.name]);
 });
