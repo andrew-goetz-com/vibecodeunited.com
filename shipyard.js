@@ -299,5 +299,17 @@ try {
     sessionStorage.removeItem('vcu-arriving');
     if (mode === 'world' && motion) document.body.classList.add('arriving');
   }
+  // Anthem continuity: resume the opening track where the flight left it.
+  const handoff = JSON.parse(sessionStorage.getItem('vcu-anthem') || 'null');
+  sessionStorage.removeItem('vcu-anthem');
+  if (handoff && typeof Audio === 'function') {
+    const track = new Audio('/assets/Through_the_Threshold.wav');
+    track.currentTime = Math.min(90, handoff.at + (Date.now() - handoff.when) / 1000);
+    const resume = () => track.play().catch(() => {});
+    resume();
+    // If autoplay policy blocks the resume, the first gesture restarts it.
+    addEventListener('pointerdown', resume, {once:true});
+    addEventListener('keydown', resume, {once:true});
+  }
 } catch {}
 connect();
