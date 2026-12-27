@@ -68,6 +68,7 @@ const assets = new Map([
   ['/assets/dm-sans-LICENSE.txt', ['assets/dm-sans-LICENSE.txt', 'text/plain; charset=utf-8']],
   ['/assets/github.svg', ['assets/github.svg', 'image/svg+xml']],
   ['/assets/Through_the_Threshold.wav', ['assets/Through_the_Threshold.wav', 'audio/wav']],
+  ['/assets/Vibe_Code_United-anthem.mp3', ['assets/Vibe_Code_United-anthem.mp3', 'audio/mpeg']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
 ]);
 

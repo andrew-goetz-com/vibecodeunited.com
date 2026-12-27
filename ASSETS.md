@@ -10,6 +10,8 @@ Reviewed on 2026-12-25 for publication in this public repository and use on the 
 
 - **Through the Threshold.** Andrew provided this recording (`assets/Through_the_Threshold.wav`, 90 seconds) on 2026-12-25 and directed that it replace the earlier code-generated score as the community anthem on the live site. The [player](anthem.js) and [WebGL portal](portal.js) are under the project’s [MIT license](LICENSE).
 
+- **Vibe Code United.** This Suno track (`assets/Vibe_Code_United-anthem.mp3`) was provided for the project on 2026-12-26 as the world-entry music: on arrival in the shipyard the opening anthem crossfades into it. Served locally from this repository; no external embed.
+
 ## Third-party resources
 
 - The test workflow brought forward from PR #4 uses the official [checkout](https://github.com/actions/checkout/blob/v4/LICENSE) and [setup-node](https://github.com/actions/setup-node/blob/v4/LICENSE) actions on GitHub-hosted runners to test the repository. Both are MIT-licensed. No action code is bundled in the site.

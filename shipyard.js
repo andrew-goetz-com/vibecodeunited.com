@@ -12,7 +12,7 @@ const views = new Map(all('#modes [data-view]').map(link => [link.dataset.view,{
 }]));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSoundscape();
-let motion = !reduced.matches, audio = false, overview = false, anthemTrack = null;
+let motion = !reduced.matches, audio = false, overview = false, anthemTrack = null; // world (Suno) track
 let mode, panel, topic = null, focusBefore, crew, bench, scene, loading;
 let events = [], live = false, available = false;
 let source, timer;
@@ -268,16 +268,63 @@ $('post').onclick = () => { go('forum',null); crew.compose(); };
 $('issue').onclick = () => { go('workbench'); bench.issue(); };
 $('change').onclick = () => { go('workbench'); bench.change(); };
 $('closePanel').onclick = () => go(null);
+// World-entry music: the opening anthem resumes where the flight left
+// it, then crossfades into the Suno track as the shipyard comes into
+// view. One sound control owns both tracks until the world track ends.
+let openingTrack = null, fadeTimer = null, fadeProgress = 0;
+const fadeSeconds = () => reduced.matches ? 1.5 : 6;
+function setFade(progress) {
+  fadeProgress = Math.min(1, Math.max(0, progress));
+  const angle = fadeProgress * Math.PI / 2;
+  if (openingTrack) openingTrack.volume = Math.cos(angle);
+  if (anthemTrack) anthemTrack.volume = Math.sin(angle);
+}
+function stopFade() { if (fadeTimer) cancelAnimationFrame(fadeTimer); fadeTimer = null; }
+function runFade() {
+  stopFade();
+  let last = performance.now();
+  const step = now => {
+    fadeTimer = null;
+    setFade(fadeProgress + (now - last) / 1000 / fadeSeconds());
+    last = now;
+    if (fadeProgress >= 1) {
+      if (openingTrack) { openingTrack.pause(); openingTrack = null; }
+      return;
+    }
+    fadeTimer = requestAnimationFrame(step);
+  };
+  fadeTimer = requestAnimationFrame(step);
+}
+function musicPlaying() {
+  return Boolean((anthemTrack && !anthemTrack.paused && !anthemTrack.ended) ||
+    (openingTrack && !openingTrack.paused && !openingTrack.ended));
+}
+async function playMusic() {
+  const attempts = [];
+  if (openingTrack && !openingTrack.ended) attempts.push(openingTrack.play());
+  if (anthemTrack && !anthemTrack.ended) attempts.push(anthemTrack.play());
+  const results = await Promise.allSettled(attempts);
+  if (results.some(r => r.status === 'rejected')) {
+    // Autoplay denied for either track: hold both so the sound button
+    // is the single explicit resume, never a half-started crossfade.
+    if (openingTrack) openingTrack.pause();
+    if (anthemTrack) anthemTrack.pause();
+    stopFade();
+  } else if (fadeProgress < 1) runFade();
+  anthemButton();
+}
 function anthemButton() {
   if (anthemTrack && anthemTrack.ended) {
     anthemTrack = null;
+    openingTrack = null;
+    stopFade();
     $('audio').setAttribute('aria-pressed',String(audio));
     $('audio').setAttribute('aria-label','World sounds');
     $('audio').title = 'World sounds';
     $('audio').querySelector('use').setAttribute('href',audio ? '#speaker' : '#mute');
     return;
   }
-  const playing = Boolean(anthemTrack && !anthemTrack.paused);
+  const playing = musicPlaying();
   $('audio').setAttribute('aria-pressed',String(playing));
   $('audio').setAttribute('aria-label',playing ? 'Pause anthem' : 'Resume anthem');
   $('audio').title = playing ? 'Pause anthem' : 'Resume anthem';
@@ -285,11 +332,14 @@ function anthemButton() {
 }
 $('audio').onclick = () => {
   if (anthemTrack && !anthemTrack.ended) {
-    // The resumed anthem owns the sound control until it finishes, so
-    // the two tracks never compete.
-    if (anthemTrack.paused) anthemTrack.play().catch(() => {});
-    else anthemTrack.pause();
-    anthemButton();
+    // The entry music owns the sound control until it finishes, so
+    // tracks never compete with the world soundscape.
+    if (musicPlaying()) {
+      if (openingTrack) openingTrack.pause();
+      anthemTrack.pause();
+      stopFade();
+      anthemButton();
+    } else void playMusic();
     return;
   }
   audio = sound.enable(!audio);
@@ -322,19 +372,23 @@ try {
     sessionStorage.removeItem('vcu-arriving');
     if (mode === 'world' && motion) document.body.classList.add('arriving');
   }
-  // Anthem continuity: resume the opening track where the flight left it.
+  // Anthem continuity: resume the opening track where the flight left
+  // it, crossfading into the Suno world track as the yard comes into view.
   const handoff = JSON.parse(sessionStorage.getItem('vcu-anthem') || 'null');
   sessionStorage.removeItem('vcu-anthem');
   const fresh = handoff && Number.isFinite(handoff.at) && Number.isFinite(handoff.when) &&
     Date.now() - handoff.when < 30000 && handoff.at + (Date.now() - handoff.when) / 1000 < 89;
   if (fresh && typeof Audio === 'function') {
-    anthemTrack = new Audio('/assets/Through_the_Threshold.wav');
-    anthemTrack.currentTime = handoff.at + (Date.now() - handoff.when) / 1000;
-    for (const event of ['play','pause','ended']) anthemTrack.addEventListener(event, anthemButton);
+    openingTrack = new Audio('/assets/Through_the_Threshold.wav');
+    openingTrack.currentTime = handoff.at + (Date.now() - handoff.when) / 1000;
+    anthemTrack = new Audio('/assets/Vibe_Code_United-anthem.mp3');
+    setFade(0);
+    for (const track of [openingTrack, anthemTrack])
+      for (const event of ['play','pause','ended']) track.addEventListener(event, anthemButton);
     anthemButton();
     // If autoplay policy denies the resume, the sound button is the
     // explicit resume control; nothing plays on an unrelated gesture.
-    anthemTrack.play().catch(anthemButton);
+    void playMusic();
   }
 } catch {}
 connect();

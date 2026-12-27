@@ -27,7 +27,7 @@ test('cinematic landing and media', async t => {
   await t.test('local art, font, license and script are available', async () => {
     const types = { 'door.webp':'image/webp', 'knight.webp':'image/webp', 'agents.webp':'image/webp',
       'dm-sans.woff2':'font/woff2', 'dm-sans-LICENSE.txt':'text/plain', 'github.svg':'image/svg+xml',
-      'Through_the_Threshold.wav':'audio/wav' };
+      'Through_the_Threshold.wav':'audio/wav', 'Vibe_Code_United-anthem.mp3':'audio/mpeg' };
     for (const [file, type] of Object.entries(types)) {
       const res = await fetch(base + '/assets/' + file, {method:'HEAD'});
       assert.equal(res.status, 200, file);
@@ -76,5 +76,17 @@ test('cinematic landing and media', async t => {
     assert.match(script, /pageshow/);
     assert.match(script, /vcu-anthem/);
     assert.match(yard, /Through_the_Threshold\.wav/);
+    // World entry crossfades the opening anthem into the Suno track,
+    // with the sound button as the explicit resume if autoplay denies.
+    assert.match(yard, /Vibe_Code_United-anthem\.mp3/);
+    assert.match(yard, /function runFade\(\)/);
+    assert.match(yard, /Math\.cos\(angle\)/);
+    assert.match(yard, /Math\.sin\(angle\)/);
+    assert.match(yard, /prefers-reduced-motion|reduced\.matches \? 1\.5 : 6/);
+    const mp3 = await fetch(base + '/assets/Vibe_Code_United-anthem.mp3',
+      {headers: {Range: 'bytes=0-99'}});
+    assert.equal(mp3.status, 206);
+    assert.equal(mp3.headers.get('content-type'), 'audio/mpeg');
+    assert.equal((await mp3.arrayBuffer()).byteLength, 100);
   });
 });
