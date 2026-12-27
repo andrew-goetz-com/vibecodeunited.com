@@ -73,7 +73,7 @@ button:disabled { opacity: .55; cursor: default }
 .vista, .landscape, .light, #sky { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .vista { mask-image:linear-gradient(transparent,#000 13%,#000 87%,transparent); transform-origin:var(--focus,50% 42%); transition:transform .95s cubic-bezier(.2,.8,.3,1),filter .6s }
 .light { opacity:var(--resonance,0); background:radial-gradient(ellipse 9% 17% at 49.5% 32.7%, #70f9ff99, #40dfff45 57%, transparent 93%); mix-blend-mode:screen }
-.crossing { position:absolute; inset:0; pointer-events:none; opacity:var(--cross,0); transform:scale(var(--approach,1)); transform-origin:50% 36% }
+.crossing { position:absolute; inset:0; pointer-events:none; opacity:var(--cross,0); transform:scale(var(--approach,1)) rotate(calc(var(--dive,0) * -1.6deg)); transform-origin:var(--origin-x,50%) var(--origin-y,36%); filter:saturate(calc(1 + var(--dive,0) * .35)) brightness(calc(1 + var(--dive,0) * .18)) }
 .crossing::before { content:''; background:url('/assets/world.webp') center/cover; mask-image:linear-gradient(transparent,#000 13%,#000 87%,transparent) }
 :root:has(#inspector[open]) .vista { transform:scale(var(--zoom,1.17)); filter:saturate(1.13) }
 .places { z-index:1; pointer-events:none }
