@@ -344,6 +344,11 @@ function beginJourney() {
   elapsed = 0;
   invitation.hidden = true;
   caption.hidden = false;
+  for (const [rel, href, as] of [['prefetch','/shipyard','document'],['prefetch','/assets/harbor-sky.webp','image']]) {
+    const link = document.createElement('link');
+    link.rel = rel; link.href = href; link.as = as;
+    document.head.append(link);
+  }
   film.classList.add('is-journey');
   // The only gesture starts audio if it was left enabled. A muted visitor
   // gets the same visuals without an unwanted audio download/playback.
@@ -361,12 +366,16 @@ function finish(complete) {
   if (complete && !motion.matches) {
     // The opening flight lands in the world: hand the arrival to the
     // shipyard so its camera descent continues this dive.
-    try { sessionStorage.setItem('vcu-arriving', '1'); } catch {}
+    try {
+      sessionStorage.setItem('vcu-arriving', '1');
+      if (anthem.playing && !anthem.muted) {
+        sessionStorage.setItem('vcu-anthem', JSON.stringify({at: anthem.currentTime, when: Date.now()}));
+      }
+    } catch {}
     location.assign('/shipyard');
     return;
   }
   film.close();
-  root.classList.toggle('landed', Boolean(complete && !motion.matches));
   updatePlayer();
   if (originalFocus) originalFocus.focus({preventScroll:true});
   else $('#main').focus({preventScroll:true});
@@ -378,6 +387,15 @@ function lookAt(event) {
 }
 film.addEventListener('pointermove',lookAt);
 film.addEventListener('pointerleave',() => { targetLook = [0,0]; });
+window.addEventListener('pageshow', event => {
+  // Back/forward-cache restore after the shipyard landing: never leave
+  // the visitor trapped behind the frozen opening dialog.
+  if (event.persisted && film.open && phase === 'site') {
+    film.close();
+    updatePlayer();
+    $('#main').focus({preventScroll:true});
+  }
+});
 watch.addEventListener('click', () => showOpening(true));
 enter.addEventListener('click', beginJourney);
 skip.addEventListener('click', () => finish(false));
