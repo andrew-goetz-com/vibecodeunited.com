@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vault · VibeCodeUnited</title>
+<link rel="stylesheet" href="/lab.css">
+<script src="/lab.js" defer></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<svg width="36" height="38" viewBox="0 0 36 38" aria-hidden="true"><path fill="#b7f67c" d="M18 1 35 10v17l-17 10L1 27V10z"/><path fill="#14251f" d="m7 12 11 6 11-6v6l-11 7L7 18zm8 12h6v6h-6z"/></svg>
+<strong>VCU <span>/</span> Vault</strong><small>Local sandbox</small>
+<button id="guide">MCP setup ↗</button></div></header>
+<main class="wrap">
+<div class="bar title"><div><p class="label">VIBECODEUNITED &nbsp; / &nbsp; PILOT</p>
+<h1>Access console</h1><p>Test fixed samples and one-hour grants. Everything resets when you stop the lab.</p></div>
+<button id="refresh">↻ &nbsp;Refresh</button></div>
+<div id="status" role="status"></div>
+<div class="grid">
+<section><div class="bar"><h2>Fixtures</h2><small>Synthetic only</small></div>
+<div id="fixtures"></div></section>
+<section><div class="bar"><h2>Agent access</h2><button class="primary" id="new">+ Grant access</button></div><div id="agents"></div></section>
+</div>
+<section class="audit"><div class="bar"><h2>Audit receipts</h2><select aria-label="Filter receipts" id="filter"><option value="">All outcomes</option><option>ok</option><option>denied</option><option>failed</option></select></div>
+<p>Latest 40 events · Values and credentials omitted</p>
+<div class="scroll"><table><thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Fixture</th><th>Outcome</th></tr></thead><tbody></tbody></table></div></section>
+</main>
+<dialog><form method="dialog"><div class="bar"><h2 id="heading"></h2><button type="button" id="cancel" aria-label="Close">×</button></div>
+<div id="fields"></div><button class="primary" id="confirm">Apply</button></form></dialog>
+</body></html>
