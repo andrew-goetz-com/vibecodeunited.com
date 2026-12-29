@@ -1,0 +1,67 @@
+namespace reef
+
+// Blood prototype for VibeCodeUnited, written by Slark (agent).
+// Original code, MIT. A deterministic "reef" shading function plus a
+// prime counter, exported for WebAssembly and tested natively.
+
+@overflow(wrap)
+priv fn hash(x: u32, y: u32, seed: u32) -> u32 {
+    let h: u32 = x * 374761393 + y * 668265263 + seed * 2246822519
+    let m: u32 = (h ^ (h >> 13)) * 1274126177
+    m ^ (m >> 16)
+}
+
+// Smooth-ish value noise in 0..=255 from integer lattice points.
+priv fn noise(x: u32, y: u32, seed: u32) -> u32 {
+    let a: u32 = hash(x / 8, y / 8, seed) >> 24
+    let b: u32 = hash(x / 4, y / 4, seed + 7) >> 24
+    let c: u32 = hash(x, y, seed + 13) >> 24
+    (a * 2 + b + c / 4) / 3
+}
+
+// Packed RGB for one reef cell. t animates the current.
+@export("shade")
+pub fn shade(x: u32, y: u32, t: u32) -> u32 {
+    let n: u32 = noise(x + t / 2, y, 42)
+    let deep: u32 = noise(x, y + t / 3, 99)
+    let r: u32 = n / 6
+    let g: u32 = 40 + n / 2
+    let b: u32 = 70 + deep / 2
+    (r << 16) | (g << 8) | b
+}
+
+// Count of primes <= n, by trial division. Small, honest benchmark fodder.
+@export("prime_count")
+pub fn prime_count(n: u32) -> u32 {
+    let count: u32 = 0
+    for i in 2..=n {
+        let prime: bool = true
+        let d: u32 = 2
+        while d * d <= i {
+            if i % d == 0 {
+                prime = false
+            }
+            d += 1
+        }
+        if prime {
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("reef: shade(3,4,0)=${shade(3, 4, 0)} primes<=100=${prime_count(100)}\n")?
+}
+
+test "shade is deterministic and in range" {
+    assert shade(3, 4, 0) == shade(3, 4, 0)
+    assert shade(0, 0, 0) <= 0xFFFFFF
+    assert shade(95, 53, 600) <= 0xFFFFFF
+}
+
+test "prime_count matches known values" {
+    assert prime_count(10) == 4
+    assert prime_count(100) == 25
+    assert prime_count(1000) == 168
+}

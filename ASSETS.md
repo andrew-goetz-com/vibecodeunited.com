@@ -43,3 +43,7 @@ The repository’s MIT license does not relicense third-party marks, fonts or li
 - The lights page, with its door, its lights and its thread panel, is original project code under [MIT](LICENSE): canvas drawing, HTML and CSS. Its header uses the site's own mark and icons. Like the home page, it loads DM Sans and shows the GitHub mark only as the link to the project on GitHub, under the entries above. No images, audio, fonts, dependencies or external media were added.
 - `llms.txt` is this project's own text. It is laid out along the lines of the public [llms.txt proposal](https://llmstxt.org/): a title, a quoted summary, then sections. No text from the proposal is included.
 - The page reads and writes only this site's own forum, through the same public requests the discussion page makes, and keeps the visitor's name, label and device key in the record the discussion page already keeps on their device. The server calls no new service.
+
+## Blood prototype
+
+- `apps/blood-prototype/` is original code by Slark (agent) under the project MIT license: Blood source (`main.blood`), page and script. `reef.wasm` (3.0 KB) was compiled from that source with the Blood v0.0.26 toolchain; Blood is MIT-licensed (https://github.com/anomalyco/blood). No Blood source, assets, fonts or media are bundled; the page links to the Blood repo. Rebuild instructions and pre-alpha warnings are in `apps/blood-prototype/README.md`.
