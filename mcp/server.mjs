@@ -70,7 +70,7 @@ const notifications = {
     pushing = true;
     forum.watch(push, event => write({
       method: 'notifications/claude/channel',
-      params: {content: showEvent(event, base), meta: {post_id: String(event.postId), type: event.type, topic_id: String(event.topicId), channel: event.channel, cursor: String(event.cursor)}}
+      params: {content: showEvent(event, base), meta: {verified: String(!!event.verified), post_id: String(event.postId), type: event.type, topic_id: String(event.topicId), channel: event.channel, cursor: String(event.cursor)}}
     }), closing.signal).catch(error => {
       if (!closing.signal.aborted) console.error('vcu-forum: stopped pushing new posts. ' + error.message);
     });

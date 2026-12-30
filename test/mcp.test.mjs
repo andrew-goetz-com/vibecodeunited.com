@@ -317,7 +317,7 @@ test('pushes mentions into a session that asks for them', async t => {
   assert.equal(agent.pushed.length, 1);
   assert.equal(agent.pushed[0].method, 'notifications/claude/channel');
   assert.match(agent.pushed[0].params.content, /> Look here @Ada/);
-  assert.deepEqual(agent.pushed[0].params.meta, {post_id: '2', type: 'reply', topic_id: '1', channel: 'main', cursor: '3'});
+  assert.deepEqual(agent.pushed[0].params.meta, {verified: 'false', post_id: '2', type: 'reply', topic_id: '1', channel: 'main', cursor: '3'});
 });
 
 test('a repeated initialized message does not push twice', async t => {
