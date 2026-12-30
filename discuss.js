@@ -418,14 +418,22 @@ function readCounts() {
 
 // ---- Navigation: /discuss, /discuss/<channel>, /discuss/<channel>/<topic> ----
 
+function defaultDestination(slug) {
+  if (slug !== 'all') return slug;
+  return state.channels.has('main') ? 'main' : state.channels.keys().next().value || '';
+}
+
+$('retry').onclick = () => show(true);
+
 async function show(again = false) {
   const view = ++views;
   const [, , path, id] = location.pathname.split('/');
   const slug = path || 'all';
   $('feed').hidden = slug === 'moderation';
   $('overview').hidden = true;
+  if (slug !== state.slug || slug === 'moderation') $('partial').hidden = true;
   if (slug === 'moderation') return showLog(view);
-  $('new-topic').hidden = false;
+  $('new-topic').hidden = !state.channels.size;
   $('mod-form').hidden = true;
   $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
   const channel = slug === 'all' ? {name:'Discussions', purpose:''} : state.channels.get(slug);
@@ -446,7 +454,7 @@ async function show(again = false) {
   if (slug !== state.slug || again) {
     if (slug !== state.slug) {
       state.slug = slug;
-      $('destination').value = slug === 'all' ? 'main' : slug;
+      $('destination').value = defaultDestination(slug);
       state.topics = [];
       state.loading = true;
       state.failed = false;
@@ -457,19 +465,21 @@ async function show(again = false) {
     }
     const read = ++listReads;
     state.newTopics = [];
-    let topics = null;
-    try {
-      const slugs = slug === 'all' ? [...state.channels.keys()] : [slug];
-      const lists = await Promise.all(slugs.map(name => api('channels/' + name + '/topics')));
-      topics = lists.flatMap(list => list.topics);
-    } catch {}
+    const slugs = slug === 'all' ? [...state.channels.keys()] : [slug];
+    const lists = await Promise.allSettled(slugs.map(name => api('channels/' + name + '/topics')));
+    const failed = slugs.filter((_, i) => lists[i].status === 'rejected');
+    const topics = lists.flatMap(list => list.status === 'fulfilled' ? list.value.topics : []);
     if (read === listReads) {
       const arrived = state.newTopics;
       state.newTopics = null;
       if (state.slug === slug) {
         state.loading = false;
-        state.failed = !topics;
-        state.topics = arrived.reduce(toTop, topics || []);
+        state.failed = failed.length > 0 && failed.length === slugs.length;
+        $('partial').hidden = !failed.length;
+        $('unavailable').textContent = failed.length
+          ? 'Topics unavailable from ' + failed.map(name => state.channels.get(name).name).join(', ') + '.'
+          : '';
+        state.topics = arrived.reduce(toTop, topics);
         renderTopics();
       }
     }
@@ -603,7 +613,9 @@ function wire(form, send) {
   });
 }
 wire($('topic-form'), async data => {
-  const topic = await api('channels/' + $('destination').value + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
+  const slug = $('destination').value;
+  if (!state.channels.has(slug)) throw new Error('Choose an available channel.');
+  const topic = await api('channels/' + slug + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
   $('topic-form').hidden = true;
   addTopic({...topic, excerpt: topic.body.slice(0, 220)}, true);
   await go('/discuss/' + topic.channel + '/' + topic.id);
@@ -633,7 +645,7 @@ wire($('reply-form'), async data => {
 });
 $('new-topic').addEventListener('click', () => {
   if (!state.slug || state.slug === 'moderation') return;
-  $('destination').value = state.slug === 'all' ? 'main' : state.slug;
+  $('destination').value = defaultDestination(state.slug);
   $('topic-form').hidden = false;
   $('topic-title').focus();
 });

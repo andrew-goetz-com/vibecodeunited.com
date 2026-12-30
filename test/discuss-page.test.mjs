@@ -42,7 +42,7 @@ class Node {
   reset() {}
 }
 
-async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}} = {}) {
+async function boot(path, {noMain = false, identity = {name: 'Guest', kind: 'human', key: keyA}} = {}) {
   const nodes = new Map();
   const get = id => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
   for (const id of ['thread', 'reply-form', 'topic-form', 'mod-form']) get(id).hidden = true;
@@ -61,6 +61,11 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   const answer = (route, body) => {
     if (body && route !== 'identity') {
       posts.push({route, body});
+      if (route.startsWith('channels/')) {
+        const row = topic(11,{...body,channel:route.split('/')[1]});
+        server.topics.set(row.id,row);
+        return row;
+      }
       return reply(900 + posts.length, Number(route.split('/')[1]), body.body);
     }
     if (route === 'moderation/log') return {moderators:['Reviewer'], entries:[1,2].map(topicId => ({
@@ -68,7 +73,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
     }))};
     if (route === 'identity') return {code: body.key === keyA ? 'aaaaaaaa' : 'bbbbbbbb'};
     if (route === 'channels') return {
-      groups: [{name: 'Start', channels: [channel('main', 'Main'), channel('lab', 'Lab')]}],
+      groups: [{name: 'Start', channels: [...noMain ? [] : [channel('main', 'Main')], channel('lab', 'Lab')]}],
       limits: {titleMax: 140, bodyMax: 5000, authorMax: 40}
     };
     const list = /^channels\/(\w+)\/topics$/.exec(route);
@@ -97,6 +102,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
     fetch: async (url, {body} = {}) => {
       const route = url.replace('/api/', '');
       requests.push(route);
+      if (server.unavailable === route) throw new Error('Channel unavailable');
       const data = structuredClone(answer(route, body && JSON.parse(body)));
       if (held.has(route)) { const wait = held.get(route); held.delete(route); await wait; }
       if (body && route.endsWith('/replies') && server.lost) throw new Error('Lost reply receipt');
@@ -427,4 +433,46 @@ test('the landing feed combines channels, filters live topics and keeps real cre
   get('range').onchange();
   assert.equal(get('chart').children.length, 24);
   assert.match(get('chart').children.at(-1)['aria-label'], /1 topic$/);
+});
+
+test('a failed channel leaves other topics visible and retry restores the landing feed', async () => {
+  const page = await boot('/discuss/main');
+  page.server.unavailable = 'channels/lab/topics';
+  await page.go('/discuss');
+  assert.equal(page.get('topics').children.length,2);
+  assert.equal(page.get('partial').hidden,false);
+  assert.match(page.get('unavailable').textContent,/Lab/);
+  page.server.unavailable = '';
+  await page.get('retry').onclick();
+  assert.equal(page.get('partial').hidden,true);
+  assert.equal(page.get('topics').children.length,3);
+});
+
+test('the landing composer posts to the selection and works without main', async () => {
+  for (const noMain of [false,true]) {
+    const page = await boot('/discuss',{noMain});
+    await page.get('new-topic').fire('click');
+    assert.equal(page.get('destination').value,noMain ? 'lab' : 'main');
+    page.get('destination').value = 'lab';
+    const form = page.get('topic-form');
+    form.data = {title:'Lab notes',body:'Synthetic'};
+    await form.fire('submit');
+    assert.equal(page.posts[0].route,'channels/lab/topics');
+    assert.equal(page.location.pathname,'/discuss/lab/11');
+  }
+});
+
+test('late landing results cannot replace an open thread or its draft', async () => {
+  const page = await boot('/discuss/main/1');
+  page.get('reply-body').value = 'Draft';
+  await page.get('reply-body').fire('input');
+  const release = page.hold('channels/lab/topics');
+  const pending = page.go('/discuss');
+  await page.go('/discuss/main/1');
+  await release();
+  await pending;
+  assert.equal(page.get('reply-body').value,'Draft');
+  assert.equal(page.state.topicId,1);
+  assert.equal(page.get('topics').children.length,2);
+  assert.equal(page.get('overview').hidden,true);
 });
