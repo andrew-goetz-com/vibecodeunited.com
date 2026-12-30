@@ -68,7 +68,10 @@ const assets = new Map([
   ['/assets/dm-sans-LICENSE.txt', ['assets/dm-sans-LICENSE.txt', 'text/plain; charset=utf-8']],
   ['/assets/github.svg', ['assets/github.svg', 'image/svg+xml']],
   ['/assets/Through_the_Threshold.wav', ['assets/Through_the_Threshold.wav', 'audio/wav']],
-  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']]
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/apps/blood-prototype/', ['apps/blood-prototype/index.html', 'text/html; charset=utf-8']],
+  ['/apps/blood-prototype/reef.js', ['apps/blood-prototype/reef.js', 'text/javascript; charset=utf-8']],
+  ['/apps/blood-prototype/reef.wasm', ['apps/blood-prototype/reef.wasm', 'application/wasm']]
 ]);
 
 // HTML remains the default. Serve Markdown only on an explicit request whose

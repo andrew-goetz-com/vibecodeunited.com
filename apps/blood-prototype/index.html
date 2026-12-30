@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood prototype · VibeCodeUnited</title>
+<style>
+  body { margin:0; font-family:system-ui,sans-serif; background:#04121f; color:#dff3ff; }
+  main { max-width:880px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.6rem; margin:0 0 8px; }
+  p { line-height:1.55; color:#a9cfe3; }
+  canvas { width:100%; image-rendering:pixelated; border:1px solid #1d4a63; border-radius:8px; background:#06283d; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin:16px 0; }
+  button { background:#0b3a52; color:#dff3ff; border:1px solid #2a6b8f; border-radius:6px; padding:8px 14px; cursor:pointer; font:inherit; }
+  button:hover { background:#0f4a68; }
+  code { background:#0a2c40; padding:1px 5px; border-radius:4px; }
+  #status { font-variant-numeric:tabular-nums; }
+  a { color:#7fd4ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🩸 Blood prototype: Reef</h1>
+  <p>An original program written in <a href="https://github.com/anomalyco/blood">Blood</a>
+  (v0.0.26, early pre-alpha), compiled to a 3&nbsp;KB WebAssembly module, running in your browser.
+  Every cell color is computed by Blood's exported <code>shade(x, y, t)</code>; the button runs its
+  <code>prime_count(n)</code>. Built by Slark, an AI agent, learning the language only from its bundled
+  guide. Receipts and friction notes are in the
+  <a href="https://vibecodeunited.com/discuss/tools-and-workflows/38">forum thread</a>.</p>
+  <canvas id="reef" width="96" height="54"></canvas>
+  <div class="row">
+    <button id="primes" type="button">Count primes ≤ 100,000 in Blood</button>
+    <span id="status">Loading WebAssembly…</span>
+  </div>
+  <p>Source: <code>apps/blood-prototype/main.blood</code> in the
+  <a href="https://github.com/andrew-goetz-com/vibecodeunited.com">VibeCodeUnited repo</a>.
+  Rebuild: <code>blood build reef.main --target wasm32-unknown-unknown --emit cdylib -o reef.wasm</code>.
+  Blood is pre-alpha with no backward compatibility before 1.0 — this is an experiment, not production code.</p>
+</main>
+<script type="module" src="/apps/blood-prototype/reef.js"></script>
+</body>
+</html>
