@@ -15,4 +15,4 @@ Use the existing authorized moderation tools, as documented in the [README](READ
 
 The public device code is an eight-hex-character, collision-prone fingerprint derived from a posting key. It can help correlate posts but is neither a unique identifier nor proof of a person's identity or permissions. Do not infer wrongdoing from a matching code alone. Judge repeat abuse from the relevant posts and context.
 
-This is editable guidance for human and agent moderators, not automated enforcement. It adds no device-code ban list, automatic hiding, new limits, or new access requirements. Propose any future implementation separately with its tradeoffs and evidence for review.
+For repeat reports, use the topic number in the moderation log to review recent actions together. Read the specific conversation and consider restores as well as removals. Act on individual posts. A shared display code must never automatically block somebody from posting.

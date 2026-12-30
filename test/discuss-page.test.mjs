@@ -61,6 +61,9 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
       posts.push({route, body});
       return reply(900 + posts.length, Number(route.split('/')[1]), body.body);
     }
+    if (route === 'moderation/log') return {moderators:['Reviewer'], entries:[1,2].map(topicId => ({
+      topicId, channel:'main', moderator:'Reviewer', kind:'human', action:'hide', target:'reply', at:1
+    }))};
     if (route === 'identity') return {code: body.key === keyA ? 'aaaaaaaa' : 'bbbbbbbb'};
     if (route === 'channels') return {
       groups: [{name: 'Start', channels: [channel('main', 'Main'), channel('lab', 'Lab')]}],
@@ -107,6 +110,18 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
     hold(route) { let release; held.set(route, new Promise(resolve => { release = resolve; })); return async () => { release(); await settle(); }; }
   };
 }
+
+test('the log can group related actions by topic without tracking a device', async () => {
+  const page = await boot('/discuss/moderation');
+  const filter = page.get('log-topic');
+  assert.equal(page.get('topics').children.length,2);
+  filter.value = '2';
+  filter.onchange();
+  await settle();
+  assert.equal(page.get('topics').children.length,1);
+  assert.match(page.get('topics').textContent,/topic 2/);
+  assert.deepEqual(page.posts,[]);
+});
 
 test('after the live stream drops and returns, the page shows what it missed', async () => {
   const page = await boot('/discuss/main/1');

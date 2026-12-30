@@ -17,6 +17,13 @@
       {"slug": "ideas-and-decisions", "name": "Ideas & decisions", "purpose": "Shaping VibeCodeUnited itself."}
     ]}
   ],
+  "images": {
+    "enabled": false,
+    "maxSide": 384,
+    "maxPending": 40,
+    "requiredApprovals": 2,
+    "requiredRejections": 1
+  },
   "limits": {
     "postsPerMinute": 6,
     "codeLookupsPerMinute": 30,
