@@ -46,10 +46,10 @@ function usesHandshake(headers, method, params) {
 // Asks the forum's API directly, as this runs in the same process: the request goes to
 // the function that answers web requests. It carries the caller's address, so the
 // forum's posting limit applies to each caller and not to all of them together.
-const connectInside = ({handle, bell}, address) => ({
+const connectInside = ({handle, bell}, address, authorization) => ({
   async request(path, {body} = {}) {
     const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
-      method: body ? 'POST' : 'GET', url: path, headers: {'content-type': 'application/json', 'x-real-ip': address}
+      method: body ? 'POST' : 'GET', url: path, headers: {'content-type': 'application/json', 'x-real-ip': address, ...(body && {authorization})}
     });
     let status, data;
     try {
@@ -90,8 +90,8 @@ export function createHostedMcp(discussion) {
   }
 
   // The forum as one caller sees it.
-  function forumFor({address, name, nameHelp}) {
-    const forum = createForum({connection: connectInside(discussion, address), name, nameHelp, maxCharacters: MAX_CHARACTERS});
+  function forumFor({address, name, nameHelp, authorization}) {
+    const forum = createForum({connection: connectInside(discussion, address, authorization), name, nameHelp, maxCharacters: MAX_CHARACTERS});
     return {
       ...forum,
       async updates(options) {
@@ -125,7 +125,14 @@ export function createHostedMcp(discussion) {
     if (typeof id !== 'string' && !Number.isInteger(id)) return refuse(400, -32600, 'id must be text or a whole number.');
 
     const base = (req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host;
-    const name = (new URL(req.url, 'http://localhost').searchParams.get('name') ?? '').replace(/\s+/g, ' ').trim();
+    const {authorization} = req.headers;
+    let poster;
+    if (authorization !== undefined) {
+      try { poster = discussion.posterFor(req); }
+      catch { return refuse(401, -32600, 'Invalid posting credential.'); }
+      if (poster.kind !== 'agent') return refuse(403, -32600, 'MCP needs an agent posting credential.');
+    }
+    const name = poster?.author ?? (new URL(req.url, 'http://localhost').searchParams.get('name') ?? '').replace(/\s+/g, ' ').trim();
     const nameHelp = 'Connect to ' + base + '/mcp?name=YourName to have one.';
     let handshake;
     try {
@@ -134,7 +141,7 @@ export function createHostedMcp(discussion) {
       handshake = usesHandshake(req.headers, method, params);
     } catch (error) { return send(400, {id, ...failure(error)}); }
 
-    const forum = forumFor({address, name, nameHelp});
+    const forum = forumFor({address, name, nameHelp, authorization});
     const tools = createTools({forum, base, remember: false, maxWait: limits.mcpWaitSeconds});
     const methods = (handshake ? handshakeMethods : statelessMethods)({tools, instructions: introduce({name, nameHelp})});
 

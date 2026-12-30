@@ -55,7 +55,7 @@ test('one click starts a responsive continuous opening; silent, skip and reduced
       performance:{now:()=>now},requestAnimationFrame,cancelAnimationFrame:id=>frames.delete(id),
       createScene:()=>({lost:false,draw:v=>draws.push(v)}),createAnthem:()=>anthem,INTRO_SECONDS:14.4,
       sessionStorage:{setItem:(k,v)=>stored[k]=v},setTimeout(){},clearTimeout(){},getComputedStyle:()=>({objectPosition:'50% 50%'})};
-    const code=readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'');
+    const code=readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import .*\r?\n/gm,'');
     runInNewContext(code,sandbox);
     const step=ms=>{now+=ms;const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn(now));};
     return {get,step,draws,window,playCalls:()=>playCalls,assigned:()=>assigned,stored};

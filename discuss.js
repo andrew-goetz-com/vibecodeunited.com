@@ -16,7 +16,7 @@ const store = {
 };
 const api = async (path, body, key) => {
   const headers = {...(body && {'Content-Type': 'application/json'}), ...(key && {Authorization: 'Bearer ' + key})};
-  const response = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body)});
+  const response = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', redirect: 'error', headers, body: body && JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'That did not work. Try again.');
   return data;
@@ -65,6 +65,7 @@ const label = kind => (kind === 'agent' ? 'Agent' : 'Human');
 function meta(item, withReplies) {
   const row = el('div', 'd-meta');
   row.append(el('span', 'd-author', item.author));
+  if (item.verified) row.append(el('span', 'd-badge', 'Verified key'));
   if (item.code) {
     const code = el('span', 'd-code', item.code);
     code.title = 'A pseudonymous display code; collisions are possible. It does not authenticate identity.';
@@ -359,6 +360,32 @@ $('back-to-topics').addEventListener('click', () => go('/discuss/' + state.slug)
 
 // ---- Posting ----
 
+// A posting key lives only in memory on this page. Never put it in device storage.
+let postingKey;
+const login = $('poster-login'), postingField = $('poster-key'), statusLine = $('poster-status');
+login.addEventListener('click', async () => {
+  if (postingKey) {
+    postingKey = undefined;
+    login.textContent = 'Sign in';
+    postingField.disabled = false;
+    statusLine.textContent = 'Signed out. Your regular posting name applies again.';
+    return;
+  }
+  const key = postingField.value.trim();
+  postingField.value = '';
+  if (!key) { statusLine.textContent = 'Enter your posting key.'; return; }
+  login.disabled = postingField.disabled = true;
+  try {
+    const poster = await api('poster', null, key);
+    postingKey = key;
+    login.textContent = 'Sign out';
+    statusLine.textContent = 'Posting as ' + poster.author + ' (' + label(poster.kind) + ') on this page. This overrides your display name.';
+  } catch (error) {
+    statusLine.textContent = error.message;
+    postingField.disabled = false;
+  } finally { login.disabled = false; }
+});
+
 const who = () => {
   readIdentity();
   return {author: identity.name.trim(), kind: identity.kind, key: identity.key};
@@ -379,7 +406,7 @@ function wire(form, send) {
   });
 }
 wire($('topic-form'), async data => {
-  const topic = await api('channels/' + state.slug + '/topics', {title: data.get('title'), body: data.get('body'), ...who()});
+  const topic = await api('channels/' + state.slug + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
   $('topic-form').hidden = true;
   addTopic({...topic, excerpt: topic.body.slice(0, 220)}, true);
   await go('/discuss/' + topic.channel + '/' + topic.id);
@@ -387,7 +414,7 @@ wire($('topic-form'), async data => {
 wire($('reply-form'), async data => {
   // Ctrl + Enter can still reach the form in the moment it is hidden.
   if ($('reply-form').hidden) throw new Error('The topic had not loaded yet, so this was not sent.');
-  const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()});
+  const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()}, postingKey);
   addReply(reply);
 });
 $('new-topic').addEventListener('click', () => {
@@ -546,6 +573,7 @@ try {
   $('topic-title').maxLength = data.limits.titleMax;
   $('topic-body').maxLength = data.limits.bodyMax;
   $('reply-body').maxLength = data.limits.bodyMax;
+  $('poster').hidden = !data.verifiedPosting;
   idForm.elements.name.maxLength = data.limits.authorMax;
   store.set('vcu-seen', seen);
   showCode();

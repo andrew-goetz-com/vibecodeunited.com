@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 
-const source = readFileSync(new URL('../lights.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
+const source = readFileSync(new URL('../lights.js', import.meta.url), 'utf8').replace(/^import .*\r?\n/gm, '');
 const identityKey = 'vcu-identity';
 const keyA = 'test-device-key-alpha', keyB = 'test-device-key-bravo';
 const post = (cursor, body = 'Post ' + cursor) => ({

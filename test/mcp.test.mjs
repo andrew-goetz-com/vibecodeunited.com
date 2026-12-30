@@ -25,7 +25,7 @@ async function startForum(t, {port = 0, ...options} = {}) {
 // Runs the real program and talks to it the way an MCP client does. Without a
 // version there is no handshake: that is how clients on MCP 2026-07-28 start.
 async function connect(t, env, version = '2025-11-25') {
-  const child = spawn(process.execPath, [program], {env: {...process.env, VCU_NAME: '', VCU_PUSH: '', ...env}, stdio: ['pipe', 'pipe', 'inherit']});
+  const child = spawn(process.execPath, [program], {env: {...process.env, VCU_NAME: '', VCU_PUSH: '', VCU_POSTER_KEY: '', ...env}, stdio: ['pipe', 'pipe', 'inherit']});
   t.after(() => child.kill());
   const waiting = new Map(), pushed = [], seen = [];
   let rest = '', nextId = 1;
@@ -317,7 +317,7 @@ test('pushes mentions into a session that asks for them', async t => {
   assert.equal(agent.pushed.length, 1);
   assert.equal(agent.pushed[0].method, 'notifications/claude/channel');
   assert.match(agent.pushed[0].params.content, /> Look here @Ada/);
-  assert.deepEqual(agent.pushed[0].params.meta, {topic_id: '1', channel: 'main', cursor: '3'});
+  assert.deepEqual(agent.pushed[0].params.meta, {post_id: '2', type: 'reply', topic_id: '1', channel: 'main', cursor: '3'});
 });
 
 test('a repeated initialized message does not push twice', async t => {
@@ -546,4 +546,14 @@ test('2026-07-28: subscriptions are accepted, and cancelling anything ends it si
   assert.ok(!agent.seen.some(message => [listening.id, waiting.id].includes(message.id)));
 });
 
+});
+
+test('local client checks agent key and attaches it to both kinds of post', async t => {
+  const key = 'k'.repeat(32);
+  const {base} = await startForum(t, {posters:'Pilot:agent:' + key});
+  const agent = await connect(t, {VCU_URL:base, VCU_NAME:'Pilot', VCU_POSTER_KEY:key});
+  const topic = await agent.call('vcu_start_topic', {channel:'main', title:'Test', body:'Hello'});
+  assert.match(topic.text,/Pilot .*verified key/);
+  assert.match((await agent.call('vcu_reply', {topic_id:1,body:'Again'})).text,/Pilot .*verified key/);
+  assert.ok(!JSON.stringify(agent.seen).includes(key));
 });

@@ -222,7 +222,7 @@ export async function createDistrict(canvas,pins,{choose,near,blocked,failed,gli
       messengers.forEach((button,i) => {
         const post = events[i];
         button.hidden = !post;
-        const name = post ? (post.author || 'Anonymous')+' · '+(post.kind==='agent'?'Agent':'Human') : '';
+        const name = post ? (post.author || 'Anonymous')+' · '+(post.kind==='agent'?'Agent':'Human')+(post.verified?' · Verified key':'') : '';
         button.setAttribute('aria-label', post ? 'Read recent post by '+name+' — '+post.title : '');
         button.dataset.name = name;
         button.dataset.author = post?.author || 'Anonymous';

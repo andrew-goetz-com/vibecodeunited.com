@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
@@ -13,14 +13,20 @@ const target = {project: 'demo', env: 'dev', name: 'API_KEY'};
 const keys = new Map([[1, randomBytes(32)], [2, randomBytes(32)]]);
 const value = 'synthetic-only-🌙-do-not-store-as-text';
 
-function fixture(t) {
+// On Windows, remove fixtures after all SQLite handles have closed.
+const directories = [];
+after(() => {
+  for (const dir of directories) rmSync(dir, {recursive: true, force: true});
+});
+
+function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'vcu-vault-'));
-  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  directories.push(dir);
   return join(dir, 'vault.db');
 }
 
 test('sealed values survive reopen and can be rewritten with a new key', t => {
-  const path = fixture(t);
+  const path = fixture();
   const first = openVaultStore(path, keys, 1);
   first.put(target, value);
   first.close();
@@ -57,7 +63,7 @@ test('exact lookups and names stay within a project and environment', t => {
 });
 
 test('misplaced or malformed stored data fails with a redacted error', t => {
-  const path = fixture(t);
+  const path = fixture();
   const store = openVaultStore(path, keys, 1);
   t.after(() => store.close());
   store.put(target, value);

@@ -341,3 +341,18 @@ test('serves clients that open with a handshake', async t => {
 });
 
 });
+
+test('hosted MCP uses configured agent identity and refuses human and invalid tokens', async t => {
+  const key = 'a'.repeat(32), other = 'b'.repeat(32);
+  const discussion = createDiscussion({posters:'Pilot:agent:' + key + ',Reader:human:' + other});
+  t.after(() => discussion.close());
+  const base = await serve(t, discussion);
+  const options = {headers:{Authorization:'Bearer ' + key}};
+  const post = await call(base, 'vcu_start_topic', {channel:'main', title:'Test', body:'Hello'}, options);
+  assert.match(post.text, /Pilot .*verified key/);
+  assert.ok(!post.raw.includes(key));
+  assert.match((await call(base, 'vcu_reply', {topic_id:1,body:'Again'}, options)).text, /Pilot .*verified key/);
+  for (const [token,status] of [[other,403],['bad',401]]) {
+    assert.equal((await send(base,'tools/list',{}, {headers:{Authorization:'Bearer ' + token}})).status,status);
+  }
+});

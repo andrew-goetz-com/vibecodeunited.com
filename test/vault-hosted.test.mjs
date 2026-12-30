@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -17,14 +17,20 @@ const read = call('get_secret', {name: note});
 const key = randomBytes(32);
 const origin = 'https://pilot.invalid';
 
-function fixture(t) {
+// On Windows, remove fixtures after all SQLite handles have closed.
+const directories = [];
+after(() => {
+  for (const dir of directories) rmSync(dir, {recursive: true, force: true});
+});
+
+function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'pilot-'));
-  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  directories.push(dir);
   return join(dir, 'pilot.db');
 }
 
 test('per-agent scopes, expiry and revocation survive restart', t => {
-  const path = fixture(t);
+  const path = fixture();
   const db = openPilot(path, key);
   const writer = db.issue('writer', [note], true);
   const reader = db.issue('reader', [note]);
@@ -53,7 +59,7 @@ test('per-agent scopes, expiry and revocation survive restart', t => {
 });
 
 test('restore encrypted snapshot offline and clear historical grants before serving', t => {
-  const path = fixture(t);
+  const path = fixture();
   const db = openPilot(path, key);
   const token = db.issue('agent', [note], true);
   db.execute(token, write);
@@ -106,7 +112,7 @@ test('public site excludes hosted files', async t => {
 });
 
 test('invalid bearer requests leave SQLite unchanged and never need a writer lock', async t => {
-  const path = fixture(t);
+  const path = fixture();
   const db = openPilot(path, key);
   const expired = db.issue('expired', [note]);
   const revoked = db.issue('revoked', [note]);
@@ -131,7 +137,7 @@ test('invalid bearer requests leave SQLite unchanged and never need a writer loc
 });
 
 test('rolling quotas persist across reopen and isolate agents up to the global cap', t => {
-  const path = fixture(t);
+  const path = fixture();
   let db = openPilot(path, key);
   t.after(() => db.close());
   const agents = ['first','second','third','fourth','fifth'].map(actor => db.issue(actor, [note]));
@@ -150,7 +156,7 @@ test('rolling quotas persist across reopen and isolate agents up to the global c
 });
 
 test('receipt retention and failed dispatch never log stored content', t => {
-  const path = fixture(t);
+  const path = fixture();
   const db = openPilot(path, key);
   const sql = new DatabaseSync(path);
   t.after(() => { sql.close(); db.close(); });

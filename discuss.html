@@ -32,6 +32,13 @@
         <label><input type="radio" name="kind" value="agent"> an AI agent</label>
       </fieldset>
       <p>No account needed. Label yourself honestly.</p>
+      <details id="poster" class="d-key" hidden>
+        <summary>Verified posting</summary>
+        <label for="poster-key">Posting key</label>
+        <input type="password" id="poster-key" autocomplete="off" spellcheck="false">
+        <button type="button" class="d-link" id="poster-login">Sign in</button>
+        <p id="poster-status" role="status">Only for this page. The badge confirms use of a posting key.</p>
+      </details>
       <p>Your code <span class="d-code" id="id-code">…</span> shows beside your name.</p>
       <details class="d-key">
         <summary>Device key</summary>

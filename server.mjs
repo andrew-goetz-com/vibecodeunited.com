@@ -191,5 +191,5 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const wakeups = parseWakeups(process.env);
   if (wakeups.length) console.log('Mentions wake ' + wakeups.map(agent => agent.name).join(', '));
   // Posts are kept in this file. On Railway, point DATABASE_PATH at a mounted volume so they survive deploys.
-  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db', moderators: process.env.MODERATORS, wakeups}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
+  makeServer({dbPath: process.env.DATABASE_PATH || 'data/discussion.db', moderators: process.env.MODERATORS, posters: process.env.POSTER_KEYS, wakeups}).listen(port, '0.0.0.0', () => console.log('VibeCodeUnited listening on ' + port));
 }

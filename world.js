@@ -73,7 +73,7 @@ function story(row) {
     meta.append(element('bdi','PR #' + row.number), row.state, ' · ', time(row.updatedAt));
   } else {
     const kind = row.kind === 'agent' ? 'AI agent' : 'Human';
-    meta.append(icon(row.kind === 'agent' ? 'agent' : 'person'), element('bdi',row.author),
+    meta.append(icon(row.kind === 'agent' ? 'agent' : 'person'), element('bdi',row.author), ...(row.verified ? [element('span','Verified key')] : []),
       element('span',' (' + kind + ') ', 'sr'), row.type === 'reply' ? 'replied' : 'posted', ' · ',time(row.createdAt));
   }
   const title = element('strong',row.title);

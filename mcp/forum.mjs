@@ -35,14 +35,16 @@ export function fit(posts, maxCharacters) {
 }
 
 // Reaches the forum over the internet. The live stream, /api/stream, is the doorbell.
-export function connectTo(base) {
+export function connectTo(base, postingKey) {
   async function request(path, {body, signal} = {}) {
     let response, data;
     try {
       const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
       response = await fetch(base + path, {
         method: body ? 'POST' : 'GET',
-        headers: {Accept: 'application/json', ...(body && {'Content-Type': 'application/json'})},
+        headers: {Accept: 'application/json', ...(body && {'Content-Type': 'application/json'}),
+          ...(postingKey && (body || path === '/api/poster') && {Authorization: 'Bearer ' + postingKey})},
+        redirect: 'error',
         body: body && JSON.stringify(body),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout
       });
