@@ -28,6 +28,7 @@ class Node {
   scrollHeight = 0; scrollTop = 0; clientHeight = 0;
   set textContent(value) { this.children = [String(value)]; }
   get textContent() { return this.children.map(child => child.textContent ?? String(child)).join(''); }
+  removeAttribute(name) { delete this[name]; }
   setAttribute(name, value) { this[name] = value; }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
   fire(name, event = {}) { return Promise.all((this.listeners[name] || []).map(listener => listener({preventDefault() {}, ...event}))); }
@@ -59,6 +60,12 @@ async function boot(path, {noMain = false, identity = {name: 'Guest', kind: 'hum
   const channel = (slug, name) => ({slug, name, purpose: 'Talk', topics: visible(slug).length, lastAt: Math.max(0, ...visible(slug).map(row => row.lastAt))});
   const held = new Map(), posts = [], streams = [], timers = [], requests = [];
   const answer = (route, body) => {
+    if (route.startsWith('activity?')) {
+      const length = route.endsWith('=1') ? 24 : 28;
+      const sample = n => ({values:[...Array(length-1).fill(0),n],before:0});
+      return {metrics:{views:sample(0),replies:sample(0),topics:sample(server.created || 0)},tags:[]};
+    }
+    if (route.endsWith('/views')) return {views:1};
     if (body && route !== 'identity') {
       posts.push({route, body});
       if (route.startsWith('channels/')) {
@@ -89,7 +96,7 @@ async function boot(path, {noMain = false, identity = {name: 'Guest', kind: 'hum
     fail(closed) { this.readyState = closed ? 2 : 0; return this.fire('error'); }
     say(name, data) { return this.fire(name, {data: JSON.stringify(data)}); }
   }
-  Object.assign(window, {EventSource});
+  Object.assign(window, {EventSource,drawChart(values) { get('chart').values = values; }});
   const sandbox = {
     window, document, location, EventSource, createIdentityKeyFlow, crypto: webcrypto,
     addEventListener: (name, listener) => window.addEventListener(name, listener),
@@ -111,7 +118,7 @@ async function boot(path, {noMain = false, identity = {name: 'Guest', kind: 'hum
   };
   const page = await runInNewContext('(async () => {\n' + source + '\nreturn {go, state};\n})()', sandbox);
   await settle();
-  return {...page, session, get, server, posts, streams, timers, requests, window, location,
+  return {...page, document, session, get, server, posts, streams, timers, requests, window, location,
     count: slug => get('channels').children.find(node => node.href === '/discuss/' + slug).children[1].textContent,
     thread: () => get('thread').textContent + ' ' + get('replies').textContent,
     saved: () => JSON.parse(stored.get('vcu-identity')),
@@ -417,7 +424,7 @@ test('the landing feed combines channels, filters live topics and keeps real cre
   const page = await boot('/discuss');
   const {get, streams} = page;
   assert.equal(get('topics').children.length, 3);
-  assert.equal(get('metrics').children[0].textContent, 'New topics0');
+  assert.match(get('metrics').children[2].textContent, /^Topics0/);
   get('search').value = 'Topic 9';
   get('search').oninput();
   assert.equal(get('topics').children.length, 1);
@@ -428,11 +435,15 @@ test('the landing feed combines channels, filters live topics and keeps real cre
   assert.equal(get('topics').children.length, 0);
   await streams[0].say('topic',topic(10,{channel:'lab',kind:'agent',createdAt:Date.now(),lastAt:Date.now()}));
   assert.equal(get('topics').children.length, 1);
-  assert.equal(get('metrics').children[1].textContent, 'By agents1');
+  page.server.created = 1;
+  await page.timers.shift()();
+  await settle();
+  assert.match(get('metrics').children[2].textContent, /^Topics1/);
+  get('metrics').children[2].onclick();
   get('range').value = '1';
-  get('range').onchange();
-  assert.equal(get('chart').children.length, 24);
-  assert.match(get('chart').children.at(-1)['aria-label'], /1 topic$/);
+  await get('range').onchange();
+  assert.equal(get('chart').values.length, 24);
+  assert.equal(get('chart').values.at(-1),1);
 });
 
 test('a failed channel leaves other topics visible and retry restores the landing feed', async () => {
@@ -475,4 +486,33 @@ test('late landing results cannot replace an open thread or its draft', async ()
   assert.equal(page.state.topicId,1);
   assert.equal(page.get('topics').children.length,2);
   assert.equal(page.get('overview').hidden,true);
+});
+
+test('the reader counts a visible open once across reconnects and repeat visits',async () => {
+  const page = await boot('/discuss/main/1');
+  const visits = () => page.requests.filter(route=>route.endsWith('/views'));
+  assert.deepEqual(visits(),[]);
+  page.document.visibilityState = 'visible';
+  await page.document.fire('visibilitychange');
+  await settle();
+  await page.streams[0].open();
+  await settle();
+  await page.go('/discuss/main');
+  await page.go('/discuss/main/1');
+  assert.deepEqual(visits(),['topics/1/views']);
+  await page.go('/discuss/main/2');
+  assert.deepEqual(visits(),['topics/1/views','topics/2/views']);
+  page.session.set('vcu-view:9',String(Date.now()-1801000));
+  await page.go('/discuss/lab/9');
+  assert.equal(visits().at(-1),'topics/9/views');
+});
+
+test('view updates reorder the Most viewed list without changing activity order',async () => {
+  const page = await boot('/discuss');
+  const first = () => page.get('topics').children[0].dataset.id;
+  page.get('views').onclick();
+  await page.streams[0].say('views',{id:1,views:5});
+  assert.equal(first(),1);
+  page.get('latest').onclick();
+  assert.equal(first(),9);
 });

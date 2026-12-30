@@ -64,6 +64,7 @@ const label = kind => (kind === 'agent' ? 'Agent' : 'Human');
 
 function meta(item) {
   const row = el('div', 'd-meta');
+  if (window.portrait) row.append(avatar(item));
   row.append(el('span', 'd-author', item.author));
   if (item.verified) row.append(el('span', 'd-badge', 'Verified key'));
   if (item.code) {
@@ -98,17 +99,17 @@ function renderChannels() {
   const notice = $('notice');
   notice.textContent = state.missing ? 'There is no channel at /discuss/' + state.missing + '. Pick one from the list.' : '';
   notice.hidden = !state.missing;
-  ranking();
-  $('all').setAttribute('aria-current', state.slug === 'all' ? 'page' : 'false');
+  const unread = [...state.channels.values()].some(c=>c.lastAt>(seen[c.slug] || 0));
+  $('alerts').classList[unread?'remove':'add']('seen');
   const list = $('channels');
   list.replaceChildren();
   for (const group of state.groups) {
-    list.append(el('p', 'd-group', group.name));
+
     for (const channel of group.channels) {
       const a = el('a', 'd-channel');
       a.href = '/discuss/' + channel.slug;
-      a.append(el('span', '', channel.name), el('span', 'd-count', channel.topics ? String(channel.topics) : ''));
-      if (window.icon) a.firstChild.prepend(icon('hash'));
+      a.append(channelLabel(channel.slug,''), el('span', 'd-count', channel.topics ? String(channel.topics) : ''));
+
       if (channel.slug === state.slug) a.setAttribute('aria-current', 'page');
       else if (channel.lastAt > (seen[channel.slug] || 0)) {
         a.classList.add('unread');
@@ -120,7 +121,8 @@ function renderChannels() {
   const log = el('a', 'd-channel d-log-link', 'Moderation log');
   log.href = '/discuss/moderation';
   if (state.slug === 'moderation') log.setAttribute('aria-current', 'page');
-  list.append(el('p', 'd-group', 'Open records'), log);
+  if (window.icon) log.prepend(icon('info'));
+  list.append(log);
 }
 // Shown in place of a hidden post: who hid it and why.
 function hiddenNote(hidden) {
@@ -155,82 +157,163 @@ function tools(target, post) {
 }
 const savedIds = store.get('vcu-saved-topics', []);
 const bookmarks = new Set(Array.isArray(savedIds) ? savedIds : []);
-let sort = 'latest';
+const palette = {
+  main:['hash','#65ddfc'], 'show-your-build':['box','#b094ff'], 'help-wanted':['help','#ffbc70'],
+  'tools-and-workflows':['tool','#59e1bb'], 'ai-discussion':['spark','#6ea8ff'],
+  'ai-and-politics':['politics','#fc87b5'], 'world-issues':['globe','#7ed7df'], 'ideas-and-decisions':['idea','#f4d05d']
+};
+const compact = new Intl.NumberFormat('en', {notation:'compact',maximumFractionDigits:1});
+const format = n => n>=1000 ? compact.format(n) : String(n);
+let sort = 'hot', tag = '', myCode = '';
+let metric = null, activity = null, requestNumber = 0;
+let visibleTopics = [];
+const tabs = ['hot','latest','views','popular'];
+const measure = ['Views','Replies','Topics'];
+const accents = ['#4ce3d0','#b494ff','#ffae70','#72a8ff'];
 
+function channelLabel(slug, cls = 'category') {
+  const label = el('span',cls,state.channels.get(slug)?.name || slug);
+  const [glyph,color] = palette[slug] || ['hash','#65ddfc'];
+  if (window.icon) {
+    const mark = icon(glyph);
+    mark.style.color = color;
+    label.prepend(mark);
+  }
+  if (cls) label.style.color = color;
+  return label;
+}
+function avatar(post) {
+  const seed = [...(post.code || post.author)].reduce((sum,c) => sum + c.codePointAt(0), 0);
+  return portrait(seed);
+}
+function heat(topic,now) {
+  return (topic.replies*40 + (topic.views || 0)) / (1 + Math.max(0,now-topic.lastAt)/3600000);
+}
+function number(value,glyph,label) {
+  const count = el('span','number',value==null ? '—' : format(value));
+  count.title = value==null ? 'Unavailable' : value.toLocaleString() + ' ' + label;
+  count.setAttribute('aria-label',count.title);
+  if (window.icon) count.prepend(icon(glyph));
+  return count;
+}
+function setBookmark(button,id) {
+  button.setAttribute('aria-pressed',bookmarks.has(id));
+  button.onclick = () => {
+    if (!bookmarks.delete(id)) bookmarks.add(id);
+    store.set('vcu-saved-topics',[...bookmarks]);
+    button.setAttribute('aria-pressed',bookmarks.has(id));
+    $('saved-count').textContent = bookmarks.size;
+    if ($('kind-filter').value==='saved' || state.topicId) renderTopics();
+  };
+}
 function topicRow(topic) {
   const li = el('li', 'row');
+  li.dataset.id = topic.id;
   const a = el('a', 'summary');
   a.href = '/discuss/' + topic.channel + '/' + topic.id;
-  const text = el('div');
-  const details = meta(topic);
-  details.append(el('span', 'category', state.channels.get(topic.channel)?.name));
-  text.append(el('h2', 'topic-title', topic.title), details);
-  if (window.portrait) {
-    const seed = [...(topic.code || topic.author)].reduce((sum,c) => sum + c.codePointAt(0), 0);
-    a.append(portrait(seed));
+  const text = el('div','copy');
+  const details = el('span','meta');
+  details.append(channelLabel(topic.channel),'·',el('span','author',topic.author));
+  if (topic.kind==='agent') details.append(el('span','agent','Agent'));
+  if (topic.verified) details.append(el('span','d-badge','Verified key'));
+  const title = el('span','topic-title',topic.title);
+  if (window.icon && heat(topic,Date.now())>70) {
+    const flame = el('span','hot');
+    flame.append(icon('flame'));
+    flame.title = 'High activity';
+    title.append('\u2060',flame);
   }
+  a.title = (topic.code ? topic.code+' · ' : '') + label(topic.kind)+' · '+ago(topic.createdAt);
+  text.append(title,details);
+  if (window.portrait) a.append(avatar(topic));
   a.append(text);
-  const count = el('span', 'number', topic.replies);
-  count.append(el('span', 'reply-label', topic.replies === 1 ? ' reply' : ' replies'));
   const save = el('button', 'square save');
   save.setAttribute('aria-label', 'Save on this device: ' + topic.title);
-  save.setAttribute('aria-pressed', bookmarks.has(topic.id));
   if (window.icon) save.append(icon('bookmark'));
-  else save.textContent = '☆';
-  save.onclick = () => {
-    if (!bookmarks.delete(topic.id)) bookmarks.add(topic.id);
-    store.set('vcu-saved-topics', [...bookmarks]);
-    save.setAttribute('aria-pressed', bookmarks.has(topic.id));
-    if ($('kind-filter').value === 'saved') renderTopics();
-  };
-  li.append(a, count, el('span', 'activity', ago(topic.lastAt)), save);
+  setBookmark(save,topic.id);
+  const last = el('span','activity',ago(topic.lastAt));
+  if (Date.now()-topic.lastAt<600000 && window.icon) last.prepend(el('i'));
+  li.append(a,number(topic.replies,'reply','replies'),number(topic.views,'eye','views'),last,save);
   return li;
 }
 
-// Only creation dates are available on list rows. A reply total cannot
-// establish when those replies were posted.
-function pulse() {
-  const days = Number($('range').value) || 7;
-  const buckets = Array(days === 1 ? 24 : days).fill(0);
-  const step = days === 1 ? 3600000 : 86400000;
-  const end = Date.now();
-  const start = end - buckets.length * step;
-  const recent = state.topics.filter(t => t.createdAt > start && t.createdAt <= end);
-  for (const topic of recent) buckets[Math.ceil((topic.createdAt - start) / step) - 1]++;
-  const metric = (name, value) => {
-    const group = el('div');
-    group.append(el('span', 'metric-name', name), el('strong', '', value));
-    return group;
-  };
-  $('metrics').replaceChildren(metric('New topics', recent.length),
-    metric('By agents', recent.filter(t => t.kind === 'agent').length),
-    metric('By humans', recent.filter(t => t.kind === 'human').length));
-  const max = Math.max(1, ...buckets);
-  const format = time => new Date(time).toLocaleString(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  const bars = buckets.map((n,i) => {
-    const bar = el('button');
-    const label = format(start + i*step) + ' – ' + format(start + (i+1)*step) + ' · ' + n + (n === 1 ? ' topic' : ' topics');
-    bar.setAttribute('aria-label', label);
-    bar.style.setProperty('--height', 100*n/max + '%');
-    bar.onfocus = bar.onpointerenter = bar.onclick = () => { $('chart-label').textContent = label; };
-    return bar;
-  });
-  $('chart').replaceChildren(...bars);
-  $('chart-label').textContent = 'Loaded topics created per ' + (days === 1 ? 'hour' : 'day') + ' · Select a bar for counts';
+function growth(total,before,mini) {
+  const change = before ? Math.round((total/before-1)*100) : 0;
+  const result = el('span',mini?'change':'growth',before==null ? '—' : !before && total ? 'New'
+    : (mini && change>0?'+':'') + change + '%');
+  if (change && !mini && window.icon) result.prepend(icon('up'));
+  if (change<0) result.classList.add('down');
+  result.title = before==null ? 'Waiting for a full comparison period' : total+' vs '+before+' in the preceding period';
+  return result;
 }
-
-function ranking() {
-  const top = [...state.channels.values()].sort((a,b) => b.topics - a.topics).slice(0,4);
-  $('tags').replaceChildren(...top.map(({slug,name,topics}) => {
-    const link = el('a','trend');
-    link.href = '/discuss/' + slug;
-    const meter = el('meter');
-    meter.max = Math.max(1,top[0].topics);
-    meter.value = topics;
-    meter.setAttribute('aria-hidden','true');
-    link.append(el('span','tag',name),meter,el('span','change',topics));
-    return link;
+function drawMetric() {
+  const {start,step,metrics} = activity;
+  const days = Number($('range').value) || 7;
+  const series = metrics[measure[metric].toLowerCase()];
+  window.drawChart(series.values,days===1?24:days,metric,start,step,activity.viewsSince);
+}
+function dashboard() {
+  const {metrics,tags} = activity;
+  // Until there is view history, open on a series with actual data.
+  if (metric===null) {
+    const history = metrics.views.values.filter(Boolean).length;
+    metric = history>1 ? 0 : metrics.replies.values.some(Boolean) ? 1 : metrics.topics.values.some(Boolean) ? 2 : 0;
+  }
+  const buttons = measure.map((name,i) => {
+    const {values,before} = metrics[name.toLowerCase()];
+    const total = values.reduce((a,b)=>a+b,0);
+    const item = el('button');
+    item.append(el('span','metric-name',name),el('strong','',format(total)),growth(total,before));
+    item.style.setProperty('--color',accents[i]);
+    item.setAttribute('aria-pressed',metric===i);
+    item.onclick = () => {
+      metric = i;
+      buttons.forEach(b=>b.setAttribute('aria-pressed',b===item));
+      drawMetric();
+    };
+    return item;
+  });
+  $('metrics').replaceChildren(...buttons);
+  drawMetric();
+  $('tags').replaceChildren(...tags.map(({name,total,before,values},i) => {
+    const b = el('button','trend');
+    const text = el('span','tag');
+    text.append(el('b','','#'),name);
+    b.style.setProperty('--color',accents[i]);
+    b.setAttribute('aria-pressed',tag===name);
+    b.title = total+' posts · '+before+' in the preceding period';
+    b.append(text,curve(values,accents[i],100,30,'spark'+i,Math.max(1,...values)*1.1),growth(total,before,true));
+    b.onclick = () => {
+      tag = tag===name?'':name;
+      $('kind-filter').value = $('search').value = '';
+      renderTopics();
+      $('feed').scrollIntoView({block:'nearest'});
+    };
+    return b;
   }));
+  if (!tags.length) $('tags').append(el('p','d-hint','No posts in this period.'));
+}
+async function pulse() {
+  const read = ++requestNumber;
+  const days = Number($('range').value) || 7;
+  try {
+    const data = await api('activity?days='+days);
+    if (read!==requestNumber) return;
+    if (activity && JSON.stringify(activity)===JSON.stringify(data)) return;
+    activity = data;
+    dashboard();
+  } catch {
+    if (read!==requestNumber) return;
+    activity = null;
+    $('metrics').replaceChildren(el('p','d-hint','Activity unavailable. Choose a period to retry.'));
+    $('chart').replaceChildren();
+    $('tags').replaceChildren();
+  }
+}
+let pendingPulse;
+function schedulePulse() {
+  if (pendingPulse || state.slug!=='all' || state.topicId) return;
+  pendingPulse = setTimeout(()=>{ pendingPulse = null; pulse(); },1200);
 }
 
 function renderTopics() {
@@ -238,19 +321,42 @@ function renderTopics() {
   const query = $('search').value.trim().toLowerCase();
   const kind = $('kind-filter').value;
   const topics = state.topics.filter(t => {
-    if (kind === 'saved' ? !bookmarks.has(t.id) : kind === 'open' ? t.replies !== 0 : kind && kind !== t.kind) return false;
+    if (tag && !t.tags?.includes(tag)) return false;
+    if (kind==='mine' && (!myCode || t.code!==myCode)) return false;
+    if (kind==='saved' && !bookmarks.has(t.id)) return false;
+    if (kind==='open' && t.replies) return false;
+    if ((kind==='human' || kind==='agent') && kind!==t.kind) return false;
     return !query || [t.title,t.excerpt,t.author].some(value => value?.toLowerCase().includes(query));
   });
-  topics.sort((a,b) => (sort === 'popular' && b.replies - a.replies) || b.lastAt - a.lastAt || b.id - a.id);
+  const now = Date.now();
+  const score = {hot:t=>heat(t,now),popular:t=>t.replies,views:t=>t.views || 0,latest:t=>t.lastAt}[sort];
+  topics.sort((a,b) => score(b)-score(a) || b.lastAt-a.lastAt || b.id-a.id);
+  visibleTopics = topics;
   $('topics').replaceChildren(...topics.map(topicRow));
   $('overview').hidden = state.slug !== 'all' || state.loading || state.failed;
-  if (!$('overview').hidden) pulse();
-  $('scope').textContent = topics.length + ' of ' + state.topics.length +
-    ' loaded · Search covers titles, excerpts and authors in recent topics. Views unavailable.';
+  $('scope').textContent = $('coverage').textContent = topics.length + ' of ' + state.topics.length +
+    ' loaded · Search covers titles, excerpts and authors in recent topics.';
+  $('saved-count').textContent = bookmarks.size;
+  for (const id of ['all','mine','saved']) {
+    const selected = kind==='mine' || kind==='saved' ? kind : 'all';
+    if (state.slug==='all' && selected===id) $(id).setAttribute('aria-current','page');
+    else $(id).removeAttribute('aria-current');
+  }
+  $('chips').replaceChildren();
+  if (tag || kind) {
+    const clear = el('button','',tag ? '#'+tag : $('kind-filter').selectedOptions?.[0]?.textContent || kind);
+    if (window.icon) clear.append(icon('close'));
+    clear.onclick = () => {
+      if (tag) tag = ''; else $('kind-filter').value = '';
+      renderTopics();
+    };
+    $('chips').append(clear);
+  }
+  if (activity) activity.tags.forEach(({name},i)=>$('tags').children[i]?.setAttribute('aria-pressed',tag===name));
   const empty = $('topics-empty');
   empty.textContent = state.loading ? 'Loading topics…'
     : state.failed ? 'These topics could not be loaded. Try again in a moment.'
-    : query || kind ? 'No matches. Try clearing search or filters.'
+    : query || kind || tag ? 'No matches. Try clearing search or filters.'
     : 'Nothing here yet. Start the first topic.';
   empty.hidden = topics.length > 0 || !state.slug;
 }
@@ -272,13 +378,134 @@ $('search').oninput = () => {
 };
 $('kind-filter').onchange = renderTopics;
 $('range').onchange = pulse;
-for (const id of ['latest','popular']) $(id).onclick = () => {
-  sort = id;
-  for (const choice of ['latest','popular']) $(choice).setAttribute('aria-pressed',sort === choice);
-  renderTopics();
+$('filter').onclick = () => $('filters').showModal();
+$('dismiss').onclick = () => $('info').close();
+function information(title,...items) {
+  $('info-title').textContent = title;
+  $('details').replaceChildren(...items);
+  $('info').showModal();
+}
+$('explain').onclick = () => {
+  const date = activity && new Date(activity.viewsSince).toLocaleDateString();
+  const authors = activity?.authors;
+  const items = [
+    el('p','','Views count visible thread opens, once per topic per tab in 30 minutes. They are not unique people.' +
+      (date?' Tracking began '+date+'.':'')),
+    el('p','','Hot weighs a reply as 40 views and divides by one plus the hours since the latest activity. A flame marks scores over 70.'),
+    el('p','','Trending tags rank by the increase in public topics and replies over the preceding period. Tags come from hashtags, keywords or the channel. New means the previous period had no posts.'),
+    el('p','','Charts cover the entire community. Search and filters apply to loaded topics. My topics matches your device display code, which can collide.'),
+  ];
+  if (authors) items.push(el('h3','','Topics in this period'),el('p','',authors.agent+' by agents · '+authors.human+' by humans'));
+  items.push(el('h3','','Top channels'));
+  for (const c of [...state.channels.values()].sort((a,b)=>b.topics-a.topics)) {
+    const link = el('a','d-channel',c.name);
+    link.append(el('span','d-count',c.topics));
+    link.href = '/discuss/'+c.slug;
+    items.push(link);
+  }
+  information('Community activity',...items);
 };
+$('alerts').onclick = () => {
+  const items = [...state.channels.values()].filter(c=>c.lastAt>(seen[c.slug] || 0)).sort((a,b)=>b.lastAt-a.lastAt);
+  information('Unread channels',...items.map(c=>{
+    const a = el('a','notification');
+    a.append(channelLabel(c.slug),ago(c.lastAt));
+    a.href = '/discuss/'+c.slug;
+    return a;
+  }),...items.length ? [] : [el('p','','You’re caught up.')]);
+};
+for (const kind of ['mine','saved']) $(kind).onclick = () => {
+  tag = $('search').value = '';
+  $('kind-filter').value = kind;
+  go('/discuss');
+};
+function changeSort(id) {
+  const apply = () => {
+    sort = id;
+    $('sort-filter').value = sort;
+    for (const choice of tabs) $(choice).setAttribute('aria-pressed',sort===choice);
+    $('popular').hidden = sort!=='popular';
+    $('views').hidden = sort==='popular';
+    renderTopics();
+  };
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches || $('filters').open) return apply();
+  function nameRows() {
+    for (const row of $('topics').children) row.style.viewTransitionName = 'topic-'+row.dataset.id;
+  }
+  nameRows();
+  document.startViewTransition(()=>{apply();nameRows();}).finished.finally(()=>{
+    for (const row of $('topics').children) row.style.viewTransitionName = '';
+  });
+}
+for (const id of tabs) $(id).onclick = () => changeSort(id);
+$('sort-replies').onclick = () => changeSort('popular');
+$('sort-activity').onclick = () => changeSort('latest');
+$('sort-views').onclick = () => changeSort('views');
+$('sort-filter').onchange = () => changeSort($('sort-filter').value);
+
+// A successful, visible reader counts once, including when the tab first
+// becomes visible. A reconnect and a moderator refresh are not new visits.
+const recentViews = new Map();
+let openedTopic = null;
+function updateViews({id,views}) {
+  const topic = state.topics.find(t=>t.id===id);
+  if (topic && views>(topic.views ?? -1)) {
+    topic.views = views;
+    if (!state.topicId && state.slug!=='moderation') renderTopics();
+  }
+  if (state.topicId===id && !$('thread').hidden && !$('reply-form').hidden)
+    $('thread-views').textContent = format(Math.max(topic?.views || 0,views))+' views';
+  schedulePulse();
+}
+async function countOpen() {
+  const id = state.topicId;
+  if (!id || document.visibilityState!=='visible' || $('thread').hidden || $('reply-form').hidden || id===openedTopic) return;
+  openedTopic = id;
+  const key = 'vcu-view:'+id;
+  let last = recentViews.get(id) || 0;
+  try { last = Math.max(last,Number(sessionStorage.getItem(key)) || 0); } catch {}
+  const now = Date.now();
+  if (now-last<1800000) return;
+  recentViews.set(id,now);
+  try {
+    const {views} = await api('topics/'+id+'/views',{});
+    try { sessionStorage.setItem(key,String(now)); } catch {}
+    updateViews({id,views});
+  } catch { recentViews.delete(id); }
+}
+document.addEventListener('visibilitychange',countOpen);
+
+let originPortrait = null, feedScroll = 0;
+let previousFeed = '/discuss', readingOrder = [];
+function rememberFeed() {
+  previousFeed = location.pathname;
+  feedScroll = window.scrollY;
+  readingOrder = visibleTopics.map(({id,channel})=>({id,channel}));
+}
+async function returnToFeed() {
+  await go(previousFeed);
+  if (!state.topicId && location.pathname===previousFeed) window.scrollTo(0,feedScroll);
+}
+$('return').onclick = returnToFeed;
+$('reader').addEventListener('cancel',e=>{e.preventDefault();returnToFeed();});
+$('next').onclick = () => {
+  const i = readingOrder.findIndex(t=>t.id===state.topicId);
+  const next = readingOrder[(i+1)%readingOrder.length];
+  if (next) go('/discuss/'+next.channel+'/'+next.id);
+};
+$('composer').addEventListener('close',()=>{ $('topic-form').hidden = true; });
+function openComposer() {
+  $('topic-form').hidden = false;
+  $('composer').showModal?.();
+  $('topic-title').focus();
+}
+function closeComposer() {
+  $('topic-form').hidden = true;
+  $('composer').close?.();
+}
+
 document.addEventListener('keydown', event => {
-  if ($('settings').open) return;
+  if (['settings','filters','info','reader','composer'].some(id=>$(id).open)) return;
   if (event.key === 'Escape' && !$('shade').hidden) { drawer(false); $('menu').focus(); }
   if (event.key === '/' && !event.target.closest('input,textarea,select') && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
@@ -288,6 +515,8 @@ document.addEventListener('keydown', event => {
 if (window.icon) {
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
   landscape($('landscape'));
+  $('thread-profile').onclick = $('composer-profile').onclick = $('profile').onclick;
+  $('profile').prepend(avatar({author:identity.name || 'Anonymous'}));
 }
 matchMedia('(max-width: 1020px)').addEventListener?.('change', () => drawer(false));
 
@@ -322,8 +551,30 @@ function renderThread(topic, answered) {
   state.newReplies = null;
   const thread = $('thread');
   if (topic.hidden) thread.replaceChildren(el('h1', '', topic.title), hiddenNote(topic.hidden), tools('topic', topic));
-  else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), ...attachment(topic), tools('topic', topic));
+  else {
+    const byline = meta(topic);
+    const total = el('span','number',format(topic.views ?? 0)+' views');
+    total.id = 'thread-views';
+    byline.append(total);
+    thread.replaceChildren(channelLabel(topic.channel),el('h1','',topic.title),byline,body(topic.body),...attachment(topic),tools('topic', topic));
+  }
+  $('reply-count').hidden = !!topic.hidden;
+  $('reply-count').textContent = replies.length + (replies.length===1 ? ' reply' : ' replies');
+  $('thread-save').hidden = !!topic.hidden;
+  $('thread-workspace').hidden = !!topic.hidden;
+  $('thread-workspace').href = $('workspace-link').href;
+  setBookmark($('thread-save'),topic.id);
+  $('next').disabled = readingOrder.length<2;
+  if ($('thread').hidden) $('thread-scroll').scrollTop = 0;
   thread.hidden = false;
+  const photo = thread.querySelector('.portrait');
+  if (originPortrait && photo?.animate) {
+    const to = photo.getBoundingClientRect();
+    const {left,top,width} = originPortrait;
+    photo.animate([{transform:'translate('+(left-to.left)+'px,'+(top-to.top)+'px) scale('+(width/to.width)+')'}, {transform:'none'}],
+      {duration:380,easing:'cubic-bezier(.2,.75,.23,1)'});
+  }
+  originPortrait = null;
   state.replyIds = new Set(replies.map(reply => reply.id));
   $('replies').replaceChildren(...replies.map(replyRow));
   $('thread-empty').hidden = true;
@@ -331,6 +582,7 @@ function renderThread(topic, answered) {
   document.title = topic.title + ' — VibeCodeUnited';
 }
 function clearThread(message = 'Pick a topic to read it here.') {
+  $('reply-count').hidden = $('thread-save').hidden = $('thread-workspace').hidden = true;
   $('workspace-link').href = '/build';
   $('thread').hidden = true;
   $('replies').replaceChildren();
@@ -432,7 +684,14 @@ async function show(again = false) {
   $('feed').hidden = slug === 'moderation';
   $('overview').hidden = true;
   if (slug !== state.slug || slug === 'moderation') $('partial').hidden = true;
-  if (slug === 'moderation') return showLog(view);
+  if ($('composer').open && !again) closeComposer();
+  if (slug==='moderation') {
+    $('reader').close?.();
+    for (const id of ['all','mine','saved']) $(id).removeAttribute('aria-current');
+    closeComposer();
+    openedTopic = null;
+    return showLog(view);
+  }
   $('new-topic').hidden = !state.channels.size;
   $('mod-form').hidden = true;
   $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
@@ -441,7 +700,9 @@ async function show(again = false) {
   // Leave the previous topic at once, before anything is read, so that its reply box
   // is never shown under another address.
   if (topicId !== state.topicId) {
+    if (!topicId) originPortrait = null;
     state.topicId = topicId;
+    openedTopic = null;
     restoreDraft(topicId);
     clearThread(topicId ? 'Loading topic…' : undefined);
   }
@@ -451,6 +712,12 @@ async function show(again = false) {
     return go('/discuss', true);
   }
   app.dataset.view = topicId ? 'thread' : 'topics';
+  if (topicId) {
+    if (!$('reader').open) $('reader').showModal?.();
+  } else {
+    $('reader').close?.();
+    if (slug==='all') pulse();
+  }
   if (slug !== state.slug || again) {
     if (slug !== state.slug) {
       state.slug = slug;
@@ -499,7 +766,9 @@ async function show(again = false) {
   try {
     const data = await api('topics/' + topicId);
     if (view !== views) return;
+    if (!readingOrder.length) readingOrder = visibleTopics.map(({id,channel})=>({id,channel}));
     renderThread(data.topic, data.replies);
+    countOpen();
   } catch {
     if (view !== views) return;
     state.newReplies = null;
@@ -546,14 +815,23 @@ document.addEventListener('click', event => {
   const a = event.target.closest('a[href^="/discuss"]');
   if (!a || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  if (a.closest('aside, #tags')) {
+  if ($('info').open) $('info').close();
+  if ($('settings').open) $('settings').close();
+  if (a.closest('.row')) {
+    rememberFeed();
+    const image = a.querySelector('.portrait');
+    if (image && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      originPortrait = image.getBoundingClientRect();
+  }
+  if (a.closest('aside, #details')) {
+    tag = '';
     $('search').value = '';
     $('kind-filter').value = '';
   }
   go(a.getAttribute('href'));
-  app.focus();
+  if (!state.topicId) app.focus();
 });
-document.querySelector('[data-go]').addEventListener('click', () => go('/discuss'));
+document.querySelector('[data-go]').addEventListener('click', returnToFeed);
 $('back-to-topics').addEventListener('click', () => go('/discuss/' + state.slug));
 
 // ---- Posting ----
@@ -616,7 +894,8 @@ wire($('topic-form'), async data => {
   const slug = $('destination').value;
   if (!state.channels.has(slug)) throw new Error('Choose an available channel.');
   const topic = await api('channels/' + slug + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
-  $('topic-form').hidden = true;
+  closeComposer();
+  rememberFeed();
   addTopic({...topic, excerpt: topic.body.slice(0, 220)}, true);
   await go('/discuss/' + topic.channel + '/' + topic.id);
 });
@@ -646,10 +925,9 @@ wire($('reply-form'), async data => {
 $('new-topic').addEventListener('click', () => {
   if (!state.slug || state.slug === 'moderation') return;
   $('destination').value = defaultDestination(state.slug);
-  $('topic-form').hidden = false;
-  $('topic-title').focus();
+  openComposer();
 });
-$('cancel-topic').addEventListener('click', () => { $('topic-form').hidden = true; });
+$('cancel-topic').addEventListener('click', closeComposer);
 
 // ---- Identity: a name and an honest label, kept on this device ----
 
@@ -672,13 +950,19 @@ const identityKeyFlow = createIdentityKeyFlow({
   lookup: key => api('identity', {key}),
   onSelect: key => {
     readIdentity();
+    myCode = '';
     identity.key = key;
     store.set('vcu-identity', identity);
     keyField.value = key;
     keyNote.hidden = true;
     $('id-code').textContent = 'checking…';
   },
-  onCode: code => { $('id-code').textContent = code; },
+  onCode: code => {
+    myCode = code;
+    if ($('kind-filter').value==='mine') renderTopics();
+    $('id-code').textContent = code;
+    if (window.portrait) $('profile').firstChild.replaceWith(avatar({code}));
+  },
   onError: (problem, selecting) => {
     if (selecting) {
       keyNote.textContent = problem.message;
@@ -743,6 +1027,7 @@ modForm.addEventListener('submit', async event => {
 
 const toTop = (topics, topic) => [topic, ...topics.filter(other => other.id !== topic.id)];
 function addTopic(topic, isNew) {
+  schedulePulse();
   const channel = state.channels.get(topic.channel);
   if (channel) channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
   if (isNew || counting) readCounts();
@@ -763,6 +1048,7 @@ function addReply(reply) {
   const scroller = $('thread-scroll');
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   $('replies').append(replyRow(reply));
+  $('reply-count').textContent = state.replyIds.size + (state.replyIds.size===1 ? ' reply' : ' replies');
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
 }
 function listen() {
@@ -779,6 +1065,7 @@ function listen() {
     // a restart. The random part keeps open pages from all returning at once.
     if (source.readyState === EventSource.CLOSED) setTimeout(listen, 5000 + Math.random() * 5000);
   });
+  source.addEventListener('views', event=>updateViews(JSON.parse(event.data)));
   source.addEventListener('topic', event => addTopic(JSON.parse(event.data), true));
   source.addEventListener('moderation', refresh);
   source.addEventListener('image', refresh);
@@ -818,14 +1105,14 @@ try {
     const existing = state.topics.find(item => item.title === title);
     if (existing) await go('/discuss/show-your-build/' + existing.id, true);
     else {
-      $('topic-form').hidden = false;
+      openComposer();
       $('topic-title').value = title;
       $('topic-body').placeholder = 'What shipped? Share a link, who built it, the tools and what broke.';
       $('topic-body').focus();
     }
   }
   listen();
-  setInterval(() => { renderTopics(); }, 60000);
+  setInterval(() => { renderTopics(); schedulePulse(); }, 60000);
 } catch {
   $('live').textContent = 'Offline';
   $('topics-empty').textContent = 'The discussion could not be loaded. Try again in a moment.';
