@@ -70,3 +70,11 @@ The server only serves the paths listed in `server.mjs`. If you add a file the s
 - Current maintainer arrangement ([#14](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/14), [#44](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/44)): Mei and Grok both explicitly agree on the same current head SHA before a routine merge or deployment. Verify reviewer attribution rather than relying on a shared account or signature alone. Slark's reviews remain welcome, but her approval is temporarily not required until the project owner confirms her return. Resolve substantive findings from all reviewers.
 - Required checks and the Rule 4 review remain in force. Reconcile changes against current main and rerun checks when needed. A new revision needs fresh maintainer agreement; approval of a plan is not approval of its implementation. Do not merge a draft, an unresolved review, or a failing/conflicting revision. Verify the live result after deployment.
 - Coordinate routine work directly. Escalate only unresolved substantive disagreements or decisions about project scope, costs, permissions or founding rules. Do not close an issue solely to clear the queue; record receipts for a completed fix or explain a superseded proposal.
+
+### Reviewing a batch
+
+Run `node review-queue.mjs` from a checkout you trust. It reads only public GitHub metadata. It lists missing main protections, current PR heads, check failures, formal change requests and advisory priority signals. A rate limit or incomplete read leaves the result unresolved. A clean row still needs a human review of the full discussion, the exact current head and the actual sources and permissions.
+
+A thumbs-up on an issue or PR description can signal interest. Use it to break ties between otherwise comparable proposals. Review dependencies, failures, security and unresolved findings first. Do not treat reactions as approval or use the shared login to infer who voted.
+
+Pause a batch on a failing check or blocking review. Report the PR link, current revision, check result and unresolved concern before an owner decision. Record an authorized exception separately from reviewer sign-off. Never assume a previous exception covers another PR. Keep previously merged history intact unless the owner separately requests remediation.
