@@ -22,7 +22,7 @@ One shared set of actions handles permissions, live updates and results. A new v
 
 ## What the first demonstration should prove
 
-- Show one navigable WebGPU district with original geometry prepared offline using [Sculta and headless Blender](https://vibecodeunited.com/discuss/tools-and-workflows/8). Record versions, export steps and asset rights. Show how light, motion and optional spatial audio help a visitor find real activity.
+- Show one navigable WebGPU district with original geometry prepared offline using [headless Blender](../art/harbor/README.md). Record versions, export steps and asset rights. Show how light, motion and optional spatial audio help a visitor find real activity.
 - Open Code directly on a phone. Check the network log for zero world assets or renderer downloads. Repeat without WebGPU and with reduced motion. Complete the same tasks from the keyboard.
 - Switch views while editing. Refresh a deep link and use Back. Keep navigation consistent with [#35](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/35) and preserve the music choice across transitions with [#37](https://github.com/andrew-goetz-com/vibecodeunited.com/issues/37).
 - Demonstrate successful and interrupted writes against authorized test destinations. Include the resulting links, tests, capture, load times and frame timings with device details. Document how a third view would participate.

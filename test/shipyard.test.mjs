@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {makeServer} from '../server.mjs';
 import {walkable} from '../district.js';
 import {stations} from '../dock.js';
@@ -35,6 +36,8 @@ test('Shipyard serves both modes and only their explicit public files', async t 
   assert.equal(ring.headers.get('content-type'),'application/gzip');
   assert.equal(ring.headers.get('content-encoding'),null);
   const data=gunzipSync(await ring.arrayBuffer());
+  assert.equal(createHash('sha256').update(data).digest('hex'),
+    '6d672f33e2e8edc4e56d4ca19c8f2b12223fcc7d61b65982f4c73306bf92544f');
   const vertices=new Float32Array(data.buffer,data.byteOffset,data.length/4);
   assert.equal(vertices.length,419760);
   assert.ok(vertices.every(Number.isFinite));
@@ -56,7 +59,7 @@ test('Shipyard serves both modes and only their explicit public files', async t 
   const bytes=poses.buffer.slice(poses.byteOffset,poses.byteOffset+poses.length);
   assert.throws(()=>readClips(bytes.slice(0,-4)));
   assert.deepEqual(Object.keys(readClips(bytes)),['Idle','Walk','Run','Jump']);
-  for (const route of ['/art/harbor/astrolabe.sculta','/art/harbor/pack.py','/assets/harbor-ring.bin',
+  for (const route of ['/art/harbor/astrolabe.py','/art/harbor/pack.py','/assets/harbor-ring.bin',
     '/art/harbor/pilot.py','/assets/pilot.glb','/assets/engineer.glb','/assets/maple.blend',
     '/shipyard.html','/data/discussion.db','/.git/config','/.env','/test/shipyard.test.mjs']) {
     assert.equal((await load(route)).status,404,route);
