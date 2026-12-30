@@ -43,6 +43,24 @@ test('launch page, styles, health, and explicit static routes', async t => {
     assert.equal(await r.text(),'');
     assert.ok(Number(r.headers.get('content-length')) > 0);
   });
+  await t.test('discussion preview is separate from live channels and serves only its listed files', async () => {
+    const page = await fetch(base+'/discuss-preview');
+    assert.equal(page.status,200);
+    const html = await page.text();
+    assert.match(html,/Sample activity/);
+    for (const file of ['discuss.css','art.js','sample.js','discuss.js']) {
+      const path = '/preview/'+file;
+      assert.ok(html.includes(path));
+      const response = await fetch(base+path);
+      assert.equal(response.status,200,path);
+      assert.ok(response.headers.get('content-type').startsWith(file.endsWith('.css')?'text/css':'text/javascript'));
+    }
+    const live = await (await fetch(base+'/discuss/main')).text();
+    assert.match(live,/src="\/discuss\.js"/);
+    assert.doesNotMatch(live,/\/preview\//);
+    for (const path of ['/preview/index.html','/preview/server.mjs','/preview/../discuss.config.json','/preview/.git/config'])
+      assert.equal((await fetch(base+path)).status,404,path);
+  });
   await t.test('repository and non-site paths are not served', async () => {
     for(const path of ['/server.mjs','/mcp/server.mjs','/mcp/http.mjs','/mcp/protocol.mjs','/mcp/tools.mjs','/mcp/forum.mjs','/forum-image-moderation.mjs','/wakeups.mjs','/package.json','/.git/config','/README.md','/planning/DECISIONS.md','/CONTRIBUTING.md','/builds/2026-12-25-vibecodeunited.md','/%2e%2e/package.json','/no-such-page']) {
       assert.equal((await fetch(base+path)).status,404,path);
