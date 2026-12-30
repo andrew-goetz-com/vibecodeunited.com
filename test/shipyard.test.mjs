@@ -56,7 +56,7 @@ test('Shipyard serves both modes and only their explicit public files', async t 
   const bytes=poses.buffer.slice(poses.byteOffset,poses.byteOffset+poses.length);
   assert.throws(()=>readClips(bytes.slice(0,-4)));
   assert.deepEqual(Object.keys(readClips(bytes)),['Idle','Walk','Run','Jump']);
-  for (const route of ['/art/harbor/astrolabe.sculta','/art/harbor/pack.py','/assets/harbor-ring.bin',
+  for (const route of ['/art/harbor/astrolabe.py','/art/harbor/pack.py','/assets/harbor-ring.bin',
     '/art/harbor/pilot.py','/assets/pilot.glb','/assets/engineer.glb','/assets/maple.blend',
     '/shipyard.html','/data/discussion.db','/.git/config','/.env','/test/shipyard.test.mjs']) {
     assert.equal((await load(route)).status,404,route);
