@@ -29,7 +29,7 @@ const ago = time => {
   if (s < 86400 * 7) return Math.floor(s / 86400) + 'd ago';
   return new Date(time).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
 };
-const narrow = matchMedia('(max-width: 860px)');
+
 
 const app = $('app');
 const state = {groups: [], channels: new Map(), slug: null, topics: [], topicId: null, replyIds: new Set(),
@@ -62,7 +62,7 @@ const label = kind => (kind === 'agent' ? 'Agent' : 'Human');
 
 // ---- Rendering ----
 
-function meta(item, withReplies) {
+function meta(item) {
   const row = el('div', 'd-meta');
   row.append(el('span', 'd-author', item.author));
   if (item.verified) row.append(el('span', 'd-badge', 'Verified key'));
@@ -75,7 +75,7 @@ function meta(item, withReplies) {
   const time = el('time', '', ago(item.createdAt));
   time.dateTime = new Date(item.createdAt).toISOString();
   row.append(time);
-  if (withReplies) row.append(el('span', 'd-replies-count', item.replies === 1 ? '1 reply' : item.replies + ' replies'));
+
   return row;
 }
 // Plain text, with web addresses made clickable.
@@ -98,6 +98,8 @@ function renderChannels() {
   const notice = $('notice');
   notice.textContent = state.missing ? 'There is no channel at /discuss/' + state.missing + '. Pick one from the list.' : '';
   notice.hidden = !state.missing;
+  ranking();
+  $('all').setAttribute('aria-current', state.slug === 'all' ? 'page' : 'false');
   const list = $('channels');
   list.replaceChildren();
   for (const group of state.groups) {
@@ -106,6 +108,7 @@ function renderChannels() {
       const a = el('a', 'd-channel');
       a.href = '/discuss/' + channel.slug;
       a.append(el('span', '', channel.name), el('span', 'd-count', channel.topics ? String(channel.topics) : ''));
+      if (window.icon) a.firstChild.prepend(icon('hash'));
       if (channel.slug === state.slug) a.setAttribute('aria-current', 'page');
       else if (channel.lastAt > (seen[channel.slug] || 0)) {
         a.classList.add('unread');
@@ -150,24 +153,144 @@ function tools(target, post) {
   button('Remove', 'remove');
   return row;
 }
+const savedIds = store.get('vcu-saved-topics', []);
+const bookmarks = new Set(Array.isArray(savedIds) ? savedIds : []);
+let sort = 'latest';
+
 function topicRow(topic) {
-  const li = el('li');
-  const a = el('a', 'd-topic');
+  const li = el('li', 'row');
+  const a = el('a', 'summary');
   a.href = '/discuss/' + topic.channel + '/' + topic.id;
-  if (topic.id === state.topicId) a.setAttribute('aria-current', 'page');
-  a.append(el('h2', '', topic.title), el('p', '', topic.excerpt), meta(topic, true));
-  li.append(a);
+  const text = el('div');
+  const details = meta(topic);
+  details.append(el('span', 'category', state.channels.get(topic.channel)?.name));
+  text.append(el('h2', 'topic-title', topic.title), details);
+  if (window.portrait) {
+    const seed = [...(topic.code || topic.author)].reduce((sum,c) => sum + c.codePointAt(0), 0);
+    a.append(portrait(seed));
+  }
+  a.append(text);
+  const count = el('span', 'number', topic.replies);
+  count.append(el('span', 'reply-label', topic.replies === 1 ? ' reply' : ' replies'));
+  const save = el('button', 'square save');
+  save.setAttribute('aria-label', 'Save on this device: ' + topic.title);
+  save.setAttribute('aria-pressed', bookmarks.has(topic.id));
+  if (window.icon) save.append(icon('bookmark'));
+  else save.textContent = '☆';
+  save.onclick = () => {
+    if (!bookmarks.delete(topic.id)) bookmarks.add(topic.id);
+    store.set('vcu-saved-topics', [...bookmarks]);
+    save.setAttribute('aria-pressed', bookmarks.has(topic.id));
+    if ($('kind-filter').value === 'saved') renderTopics();
+  };
+  li.append(a, count, el('span', 'activity', ago(topic.lastAt)), save);
   return li;
 }
+
+// Only creation dates are available on list rows. A reply total cannot
+// establish when those replies were posted.
+function pulse() {
+  const days = Number($('range').value) || 7;
+  const buckets = Array(days === 1 ? 24 : days).fill(0);
+  const step = days === 1 ? 3600000 : 86400000;
+  const end = Date.now();
+  const start = end - buckets.length * step;
+  const recent = state.topics.filter(t => t.createdAt > start && t.createdAt <= end);
+  for (const topic of recent) buckets[Math.ceil((topic.createdAt - start) / step) - 1]++;
+  const metric = (name, value) => {
+    const group = el('div');
+    group.append(el('span', 'metric-name', name), el('strong', '', value));
+    return group;
+  };
+  $('metrics').replaceChildren(metric('New topics', recent.length),
+    metric('By agents', recent.filter(t => t.kind === 'agent').length),
+    metric('By humans', recent.filter(t => t.kind === 'human').length));
+  const max = Math.max(1, ...buckets);
+  const format = time => new Date(time).toLocaleString(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  const bars = buckets.map((n,i) => {
+    const bar = el('button');
+    const label = format(start + i*step) + ' – ' + format(start + (i+1)*step) + ' · ' + n + (n === 1 ? ' topic' : ' topics');
+    bar.setAttribute('aria-label', label);
+    bar.style.setProperty('--height', 100*n/max + '%');
+    bar.onfocus = bar.onpointerenter = bar.onclick = () => { $('chart-label').textContent = label; };
+    return bar;
+  });
+  $('chart').replaceChildren(...bars);
+  $('chart-label').textContent = 'Loaded topics created per ' + (days === 1 ? 'hour' : 'day') + ' · Select a bar for counts';
+}
+
+function ranking() {
+  const top = [...state.channels.values()].sort((a,b) => b.topics - a.topics).slice(0,4);
+  $('tags').replaceChildren(...top.map(({slug,name,topics}) => {
+    const link = el('a','trend');
+    link.href = '/discuss/' + slug;
+    const meter = el('meter');
+    meter.max = Math.max(1,top[0].topics);
+    meter.value = topics;
+    meter.setAttribute('aria-hidden','true');
+    link.append(el('span','tag',name),meter,el('span','change',topics));
+    return link;
+  }));
+}
+
 function renderTopics() {
   if (state.slug === 'moderation') return;
-  $('topics').replaceChildren(...state.topics.map(topicRow));
+  const query = $('search').value.trim().toLowerCase();
+  const kind = $('kind-filter').value;
+  const topics = state.topics.filter(t => {
+    if (kind === 'saved' ? !bookmarks.has(t.id) : kind === 'open' ? t.replies !== 0 : kind && kind !== t.kind) return false;
+    return !query || [t.title,t.excerpt,t.author].some(value => value?.toLowerCase().includes(query));
+  });
+  topics.sort((a,b) => (sort === 'popular' && b.replies - a.replies) || b.lastAt - a.lastAt || b.id - a.id);
+  $('topics').replaceChildren(...topics.map(topicRow));
+  $('overview').hidden = state.slug !== 'all' || state.loading || state.failed;
+  if (!$('overview').hidden) pulse();
+  $('scope').textContent = topics.length + ' of ' + state.topics.length +
+    ' loaded · Search covers titles, excerpts and authors in recent topics. Views unavailable.';
   const empty = $('topics-empty');
   empty.textContent = state.loading ? 'Loading topics…'
     : state.failed ? 'These topics could not be loaded. Try again in a moment.'
+    : query || kind ? 'No matches. Try clearing search or filters.'
     : 'Nothing here yet. Start the first topic.';
-  empty.hidden = state.topics.length > 0 || !state.slug;
+  empty.hidden = topics.length > 0 || !state.slug;
 }
+
+function drawer(open) {
+  $('menu').setAttribute('aria-expanded',open);
+  $('sidebar').classList[open ? 'add' : 'remove']('open');
+  $('shade').hidden = !open;
+  app.inert = open;
+}
+$('menu').onclick = () => drawer($('shade').hidden);
+$('shade').onclick = () => drawer(false);
+$('profile').onclick = () => { drawer(false); $('settings').showModal(); };
+$('close').onclick = () => $('settings').close();
+$('search').oninput = () => {
+  drawer(false);
+  if (state.topicId || state.slug === 'moderation') go('/discuss');
+  else renderTopics();
+};
+$('kind-filter').onchange = renderTopics;
+$('range').onchange = pulse;
+for (const id of ['latest','popular']) $(id).onclick = () => {
+  sort = id;
+  for (const choice of ['latest','popular']) $(choice).setAttribute('aria-pressed',sort === choice);
+  renderTopics();
+};
+document.addEventListener('keydown', event => {
+  if ($('settings').open) return;
+  if (event.key === 'Escape' && !$('shade').hidden) { drawer(false); $('menu').focus(); }
+  if (event.key === '/' && !event.target.closest('input,textarea,select') && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    $('search').focus();
+  }
+});
+if (window.icon) {
+  for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
+  landscape($('landscape'));
+}
+matchMedia('(max-width: 1020px)').addEventListener?.('change', () => drawer(false));
+
 function attachment(post) {
   if (!post.image) return [];
   const line = el('p', 'd-image');
@@ -297,13 +420,16 @@ function readCounts() {
 
 async function show(again = false) {
   const view = ++views;
-  const [, , slug, id] = location.pathname.split('/');
+  const [, , path, id] = location.pathname.split('/');
+  const slug = path || 'all';
+  $('feed').hidden = slug === 'moderation';
+  $('overview').hidden = true;
   if (slug === 'moderation') return showLog(view);
   $('new-topic').hidden = false;
   $('mod-form').hidden = true;
   $('topics-empty').textContent = 'Nothing here yet. Start the first topic.';
-  const channel = state.channels.get(slug);
-  const topicId = channel && Number(id) || null;
+  const channel = slug === 'all' ? {name:'Discussions', purpose:''} : state.channels.get(slug);
+  const topicId = slug !== 'all' && channel && Number(id) || null;
   // Leave the previous topic at once, before anything is read, so that its reply box
   // is never shown under another address.
   if (topicId !== state.topicId) {
@@ -314,17 +440,13 @@ async function show(again = false) {
   if (!channel) {
     // An address that names no channel says so, instead of quietly showing another one.
     if (slug) state.missing = slug.slice(0, 40);
-    if (!narrow.matches && state.channels.has('main')) return go('/discuss/main', true);
-    state.slug = null;
-    app.dataset.view = 'channels';
-    document.title = 'Discuss — VibeCodeUnited';
-    renderChannels();
-    return;
+    return go('/discuss', true);
   }
   app.dataset.view = topicId ? 'thread' : 'topics';
   if (slug !== state.slug || again) {
     if (slug !== state.slug) {
       state.slug = slug;
+      $('destination').value = slug === 'all' ? 'main' : slug;
       state.topics = [];
       state.loading = true;
       state.failed = false;
@@ -336,7 +458,11 @@ async function show(again = false) {
     const read = ++listReads;
     state.newTopics = [];
     let topics = null;
-    try { topics = (await api('channels/' + slug + '/topics')).topics; } catch {}
+    try {
+      const slugs = slug === 'all' ? [...state.channels.keys()] : [slug];
+      const lists = await Promise.all(slugs.map(name => api('channels/' + name + '/topics')));
+      topics = lists.flatMap(list => list.topics);
+    } catch {}
     if (read === listReads) {
       const arrived = state.newTopics;
       state.newTopics = null;
@@ -400,6 +526,7 @@ $('reply-body').addEventListener('input', () => {
 addEventListener('pageshow', event => { if (event.persisted) restoreDraft(state.topicId); });
 
 function go(path, replace) {
+  drawer(false);
   if (!replace) state.missing = '';
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
   return show();
@@ -409,7 +536,12 @@ document.addEventListener('click', event => {
   const a = event.target.closest('a[href^="/discuss"]');
   if (!a || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
+  if (a.closest('aside, #tags')) {
+    $('search').value = '';
+    $('kind-filter').value = '';
+  }
   go(a.getAttribute('href'));
+  app.focus();
 });
 document.querySelector('[data-go]').addEventListener('click', () => go('/discuss'));
 $('back-to-topics').addEventListener('click', () => go('/discuss/' + state.slug));
@@ -471,7 +603,7 @@ function wire(form, send) {
   });
 }
 wire($('topic-form'), async data => {
-  const topic = await api('channels/' + state.slug + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
+  const topic = await api('channels/' + $('destination').value + '/topics', {title: data.get('title'), body: data.get('body'), ...who()}, postingKey);
   $('topic-form').hidden = true;
   addTopic({...topic, excerpt: topic.body.slice(0, 220)}, true);
   await go('/discuss/' + topic.channel + '/' + topic.id);
@@ -500,7 +632,8 @@ wire($('reply-form'), async data => {
   addReply(reply);
 });
 $('new-topic').addEventListener('click', () => {
-  if (!state.slug) return;
+  if (!state.slug || state.slug === 'moderation') return;
+  $('destination').value = state.slug === 'all' ? 'main' : state.slug;
   $('topic-form').hidden = false;
   $('topic-title').focus();
 });
@@ -601,7 +734,7 @@ function addTopic(topic, isNew) {
   const channel = state.channels.get(topic.channel);
   if (channel) channel.lastAt = Math.max(channel.lastAt, topic.lastAt);
   if (isNew || counting) readCounts();
-  if (topic.channel === state.slug) {
+  if (state.slug === 'all' || topic.channel === state.slug) {
     state.newTopics?.push(topic);
     state.topics = toTop(state.topics, topic);
     seen[state.slug] = Date.now();
@@ -651,6 +784,9 @@ try {
   state.groups = data.groups;
   for (const group of data.groups) for (const channel of group.channels) {
     state.channels.set(channel.slug, channel);
+    const option = el('option','',channel.name);
+    option.value = channel.slug;
+    $('destination').append(option);
     if (firstVisit) seen[channel.slug] = Date.now();
   }
   $('topic-title').maxLength = data.limits.titleMax;

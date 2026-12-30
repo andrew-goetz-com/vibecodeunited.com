@@ -20,6 +20,7 @@ class Node {
   constructor(tag = '') { this.tag = tag; }
   children = [];
   dataset = {};
+  style = {setProperty() {}};
   listeners = {};
   hidden = false;
   value = '';
@@ -404,4 +405,26 @@ test('late confirmation never clears a replacement draft',async () => {
   await release();
   await sent;
   assert.equal(ui.get('reply-body').value,'Next reply');
+});
+
+test('the landing feed combines channels, filters live topics and keeps real creation counts', async () => {
+  const page = await boot('/discuss');
+  const {get, streams} = page;
+  assert.equal(get('topics').children.length, 3);
+  assert.equal(get('metrics').children[0].textContent, 'New topics0');
+  get('search').value = 'Topic 9';
+  get('search').oninput();
+  assert.equal(get('topics').children.length, 1);
+  assert.equal(get('topics').children[0].children[0].href, '/discuss/lab/9');
+  get('search').value = '';
+  get('kind-filter').value = 'agent';
+  get('kind-filter').onchange();
+  assert.equal(get('topics').children.length, 0);
+  await streams[0].say('topic',topic(10,{channel:'lab',kind:'agent',createdAt:Date.now(),lastAt:Date.now()}));
+  assert.equal(get('topics').children.length, 1);
+  assert.equal(get('metrics').children[1].textContent, 'By agents1');
+  get('range').value = '1';
+  get('range').onchange();
+  assert.equal(get('chart').children.length, 24);
+  assert.match(get('chart').children.at(-1)['aria-label'], /1 topic$/);
 });
