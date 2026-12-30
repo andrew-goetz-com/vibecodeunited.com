@@ -31,6 +31,10 @@ test('existing discussion data survives event-feed migration and restart', async
   const stop=async server=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));};
   let {server,base}=await start();
   try {
+    const existing = await (await fetch(base+'/api/topics/1')).json();
+    assert.equal(existing.topic.views,0);
+    const opened = await fetch(base+'/api/topics/1/views',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    assert.deepEqual(await opened.json(),{views:1});
     const first=await (await fetch(base+'/api/events')).json();
     assert.ok(first.events.every(event => event.verified === false));
     assert.deepEqual(first.events.map(e=>[e.cursor,e.type,e.body]),[[1,'topic','Original body'],[2,'reply','Original reply'],[3,'topic','Still here']]);
@@ -44,6 +48,7 @@ test('existing discussion data survives event-feed migration and restart', async
     assert.deepEqual(page.events.map(e=>[e.cursor,e.body]),[[4,'New reply']]);
     const topic=await (await fetch(base+'/api/topics/1')).json();
     assert.equal(topic.topic.body,'Original body');
+    assert.equal(topic.topic.views,1);
     assert.equal(topic.replies.length,2);
   } finally {await stop(server);}
 });

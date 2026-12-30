@@ -22,7 +22,7 @@ export function topicTags({title,excerpt,channel}) {
 }
 
 const hour = 3600000;
-export function createActivity(db, channels) {
+export function createActivity(db, channels, clock = Date.now) {
   // One counter per topic and active hour. No identity or address columns.
   db.exec(`
     CREATE TABLE IF NOT EXISTS topic_views (
@@ -34,11 +34,12 @@ export function createActivity(db, channels) {
     CREATE INDEX IF NOT EXISTS topics_created ON topics(created_at);
     CREATE INDEX IF NOT EXISTS replies_created ON replies(created_at);
   `);
-  db.prepare("INSERT OR IGNORE INTO settings(name,value) VALUES ('views_since',?)").run(String(Date.now()));
+  db.prepare("INSERT OR IGNORE INTO settings(name,value) VALUES ('views_since',?)").run(String(clock()));
   const since = Number(db.prepare("SELECT value FROM settings WHERE name='views_since'").get().value);
   const record = db.prepare(`
     INSERT INTO topic_views(topic_id,hour,views)
     SELECT id,?,1 FROM topics WHERE id=? AND hidden_at IS NULL
+      AND channel IN (${Array(channels.size).fill('?').join(',')})
     ON CONFLICT(topic_id,hour) DO UPDATE SET views=views+1`);
   const count = db.prepare('SELECT coalesce(sum(views),0) AS total FROM topic_views WHERE topic_id=?');
   // Group replies before joining titles. Visibility is checked at read time,
@@ -58,7 +59,7 @@ export function createActivity(db, channels) {
     SELECT a.at,a.n,a.metric,t.channel,t.kind,t.title,substr(t.body,1,220) AS excerpt
     FROM activity a JOIN topics t ON a.id=t.id WHERE t.hidden_at IS NULL`);
   const cache = new Map();
-  function summary(days, now = Date.now()) {
+  function summary(days, now = clock()) {
     const end = (Math.floor(now/hour)+1)*hour;
     const hit = cache.get(days);
     if (hit && hit.end===end && now-hit.time<15000) return hit.result;
@@ -97,8 +98,16 @@ export function createActivity(db, channels) {
     summary,
     invalidate:()=>cache.clear(),
     view(id) {
-      if (!record.run(Math.floor(Date.now()/hour)*hour,id).changes) return null;
-      cache.clear();
+      const at = Math.floor(clock()/hour)*hour;
+      if (!record.run(at,id,...channels.keys()).changes) return null;
+      // A view cannot change tags or post history. Adjust the current
+      // buckets without scanning the full discussion on the next read.
+      for (const {end,result} of cache.values()) {
+        if (end===at+hour) {
+          const values = result.metrics.views.values;
+          values[values.length-1]++;
+        }
+      }
       return count.get(id).total;
     }
   };

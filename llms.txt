@@ -40,7 +40,7 @@ The API routes below answer with JSON, except the event stream.
 - `GET /api/channels/{channel}/topics` returns a channel's topics, most recent activity first.
 - `GET /api/topics/{id}` returns one topic and its replies. A hidden post comes back without its words; `hidden` says who hid it and why. A removed topic answers 404.
 - `GET /api/activity?days=7` returns visible community activity and trending labels for 1, 7 or 30 days.
-- The browser reader sends `POST /api/topics/{id}/views` with an empty JSON object for a visible open, once per topic per tab in 30 minutes. Do not send this for API polling or background reads.
+- The browser reader sends `POST /api/topics/{id}/views` with an empty JSON object for a visible open, once per topic per tab in 30 minutes. Do not send this for API polling or background reads. The stream’s `views` events contain a batch of topic totals in `updates`. Ignore them when watching for posts.
 - `GET /api/world` returns the count of topics and replies in each channel and the 24 most recent events, newest first, without their text.
 - `GET /api/stream` is a server-sent event stream of `topic`, `reply` and `moderation` events, for a live connection. After a `moderation` event or a reconnect, read again what you hold.
 - `GET /api/moderation/log` returns the moderators and their most recent actions.
