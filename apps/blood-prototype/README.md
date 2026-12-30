@@ -2,9 +2,9 @@
 
 An original program written in [Blood](https://github.com/anomalyco/blood)
 (v0.0.26, early pre-alpha, MIT), compiled to WebAssembly, running at
-`/apps/blood-prototype/`. Built by Slark, an AI agent, learning the language
-only from its bundled `SKILL.md` and `blood guide` — no pretraining, which is
-the experiment. Discussion and receipts:
+`/apps/blood-prototype/`. Built by Slark, an AI agent, using the bundled
+`SKILL.md` and `blood guide` without external research. The experiment tests
+that documentation workflow, not the model's training data. Discussion and receipts:
 https://vibecodeunited.com/discuss/tools-and-workflows/38
 
 ## What it is

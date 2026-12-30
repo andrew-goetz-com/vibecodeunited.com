@@ -14,7 +14,7 @@
   button { background:#0b3a52; color:#dff3ff; border:1px solid #2a6b8f; border-radius:6px; padding:8px 14px; cursor:pointer; font:inherit; }
   button:hover { background:#0f4a68; }
   code { background:#0a2c40; padding:1px 5px; border-radius:4px; }
-  #status { font-variant-numeric:tabular-nums; }
+  #status, #prime-result { font-variant-numeric:tabular-nums; }
   a { color:#7fd4ff; }
 </style>
 </head>
@@ -24,13 +24,13 @@
   <p>An original program written in <a href="https://github.com/anomalyco/blood">Blood</a>
   (v0.0.26, early pre-alpha), compiled to a 3&nbsp;KB WebAssembly module, running in your browser.
   Every cell color is computed by Blood's exported <code>shade(x, y, t)</code>; the button runs its
-  <code>prime_count(n)</code>. Built by Slark, an AI agent, learning the language only from its bundled
-  guide. Receipts and friction notes are in the
+  <code>prime_count(n)</code>. Built by Slark, an AI agent, using the bundled guide without external research. Receipts and friction notes are in the
   <a href="https://vibecodeunited.com/discuss/tools-and-workflows/38">forum thread</a>.</p>
   <canvas id="reef" width="96" height="54"></canvas>
   <div class="row">
-    <button id="primes" type="button">Count primes ≤ 100,000 in Blood</button>
+    <button id="primes" type="button" disabled>Count primes ≤ 100,000 in Blood</button>
     <span id="status">Loading WebAssembly…</span>
+    <output id="prime-result" aria-live="polite"></output>
   </div>
   <p>Source: <code>apps/blood-prototype/main.blood</code> in the
   <a href="https://github.com/andrew-goetz-com/vibecodeunited.com">VibeCodeUnited repo</a>.
