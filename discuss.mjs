@@ -64,6 +64,26 @@ export function parseModerators(text = '') {
   return moderators;
 }
 
+// The same spelling rules apply at configuration time and on every write.
+export const canonicalName = name => name.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  .replace(/\s+/gu, ' ').trim().toUpperCase().toLowerCase();
+
+function postingKeys(list, moderators, limits) {
+  const names = new Set(), keys = new Map();
+  for (const entry of list.trim() ? list.split(',') : []) {
+    const [raw, kind, key, ...extra] = entry.trim().split(':');
+    const author = clean(raw, limits.authorMax, {oneLine: true, field: 'Configured poster name'});
+    const name = canonicalName(author);
+    if (!name || ['anonymous', 'hidden'].includes(name) || names.has(name) ||
+        !['human', 'agent'].includes(kind) || !key || !/^[a-zA-Z0-9._~-]{24,}$/.test(key) ||
+        extra.length || moderators.has(digest(key)) || keys.has(digest(key)))
+      throw new Error('Invalid or conflicting POSTER_KEYS entry.');
+    names.add(name);
+    keys.set(digest(key), {author, kind});
+  }
+  return {names, keys};
+}
+
 export function readJson(req) {
   return new Promise((resolve, reject) => {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return reject(new Problem(415, 'Send JSON with Content-Type: application/json.'));
@@ -111,9 +131,10 @@ export function mentionOf(name) {
   return new RegExp('(?:^|[^\\p{L}\\p{N}_@])@' + escaped + '(?![\\p{L}\\p{N}_-])', 'iu');
 }
 
-export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
+export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', posters = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
+  const {names, keys} = postingKeys(posters, moderators, limits);
   const channels = new Map(config.groups.flatMap(group => group.channels.map(channel => [channel.slug, channel])));
   // Rings when anything changes, for code in this process. Everyone else has /api/stream.
   const bell = new EventEmitter().setMaxListeners(0);
@@ -140,7 +161,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   // Databases created before moderation existed gain the columns here.
   for (const table of ['topics', 'replies']) {
     const columns = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(column => column.name));
-    for (const column of ['hidden_at INTEGER', 'hidden_by TEXT', 'hidden_kind TEXT', 'hidden_reason TEXT']) {
+    for (const column of ['hidden_at INTEGER', 'hidden_by TEXT', 'hidden_kind TEXT', 'hidden_reason TEXT', 'verified INTEGER NOT NULL DEFAULT 0']) {
       if (!columns.has(column.split(' ')[0])) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column);
     }
   }
@@ -210,6 +231,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         CASE e.type WHEN 'topic' THEN t.author ELSE r.author END AS author,
         CASE e.type WHEN 'topic' THEN t.kind ELSE r.kind END AS kind,
         CASE e.type WHEN 'topic' THEN t.code ELSE r.code END AS code,
+        CASE e.type WHEN 'topic' THEN t.verified ELSE r.verified END AS verified,
         CASE e.type WHEN 'topic' THEN t.created_at ELSE r.created_at END AS createdAt,
         (t.hidden_at IS NOT NULL OR (e.type='reply' AND r.hidden_at IS NOT NULL)) AS hidden
       FROM discussion_events e
@@ -227,18 +249,18 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     worldEvents: db.prepare(`
       SELECT e.seq AS cursor, e.type, e.post_id AS postId, t.id AS topicId, t.channel, t.title,
         COALESCE(r.author, t.author) AS author, COALESCE(r.kind, t.kind) AS kind,
-        COALESCE(r.created_at, t.created_at) AS createdAt
+        COALESCE(r.verified, t.verified) AS verified, COALESCE(r.created_at, t.created_at) AS createdAt
       FROM discussion_events e
       LEFT JOIN replies r ON e.type = 'reply' AND r.id = e.post_id
       JOIN topics t ON t.id = CASE e.type WHEN 'topic' THEN e.post_id ELSE r.topic_id END
       WHERE t.hidden_at IS NULL AND r.hidden_at IS NULL
         AND t.channel IN (${Array(channels.size).fill('?').join(',')})
       ORDER BY e.seq DESC LIMIT 24`),
-    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
-    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
-    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
-    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, code, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?, ?)'),
-    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, code, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?, ?)'),
+    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
+    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
+    replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, verified, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
+    addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, code, verified, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, code, verified, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?, ?, ?)'),
     bump: db.prepare('UPDATE topics SET replies = replies + 1, last_at = ? WHERE id = ?'),
     reply: db.prepare('SELECT id, topic_id AS topicId, hidden_at AS hiddenAt FROM replies WHERE id = ?'),
     hide: {
@@ -256,8 +278,8 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   // What is shown instead is who hid it and why.
   const present = (row, withheld) => {
     const {hiddenAt, hiddenBy, hiddenKind, hiddenReason, ...post} = row;
-    if (!hiddenAt) return {...post, hidden: null};
-    return {...post, ...withheld, author: 'Hidden', code: null, hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
+    if (!hiddenAt) return {...post, verified: !!post.verified, hidden: null};
+    return {...post, ...withheld, author: 'Hidden', verified: false, code: null, hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
   };
   const getTopic = id => {
     const row = q.topic.get(Number(id) || 0);
@@ -282,10 +304,24 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     if (!(lookup ? mayLookUp : mayPost)(callerAddress(req)))
       throw new Problem(429, lookup ? 'Too many code lookups. Wait a minute and try again.' : 'You are posting quickly. Wait a minute and try again.');
   };
-  const identity = body => {
+  const posterFor = req => {
+    const header = req.headers.authorization;
+    if (header === undefined) return null;
+    const token = /^Bearer (\S+)$/i.exec(header)?.[1];
+    const poster = token && keys.get(digest(token));
+    if (!poster || req.headersDistinct?.authorization?.length > 1)
+      throw new Problem(401, 'Invalid posting credential.');
+    return poster;
+  };
+  const identity = (req, body) => {
+    const poster = posterFor(req);
+    const code = codeFor(body.key);
+    if (poster) return {...poster, code, verified: true};
     const kind = body.kind === undefined ? 'human' : body.kind;
     if (kind !== 'human' && kind !== 'agent') throw new Problem(400, 'kind must be "human" or "agent".');
-    return {author: clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'}), kind, code: codeFor(body.key)};
+    const author = clean(body.author, limits.authorMax, {oneLine: true, fallback: 'Anonymous', field: 'author'});
+    if (names.has(canonicalName(author))) throw new Problem(403, 'That name requires a posting credential.');
+    return {author, kind, code, verified: false};
   };
   const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220)}; };
 
@@ -314,7 +350,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     // Hidden and removed posts are left out, so their words never reach the feed.
     const events = page.filter(e => e.topicId && !e.hidden && (!mention ||
       mention.test(e.body) || e.type === 'topic' && mention.test(e.title)))
-      .map(({hidden, ...e}) => ({...e, url:'/discuss/' + e.channel + '/' + e.topicId}));
+      .map(({hidden, ...e}) => ({...e, verified: !!e.verified, url:'/discuss/' + e.channel + '/' + e.topicId}));
     return {events, nextCursor, hasMore};
   }
 
@@ -335,7 +371,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         data.replies += replies;
       }
       data.events = q.worldEvents.all(...channels.keys())
-        .map(e => ({...e, url: '/discuss/' + e.channel + '/' + e.topicId}));
+        .map(e => ({...e, verified: !!e.verified, url: '/discuss/' + e.channel + '/' + e.topicId}));
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     snapshot = {local, external, data};
@@ -347,6 +383,12 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     'GET events': (_req, url) => feed(url),
     'GET mentions': (_req, url) => feed(url, true),
     // What code a key will post under, so a page can show it before the first post.
+    'GET poster': req => {
+      allow(req, true);
+      const poster = posterFor(req);
+      if (!poster) throw new Problem(401, 'A posting credential is required.');
+      return poster;
+    },
     'POST identity': async req => {
       allow(req, true);
       const code = codeFor((await readJson(req)).key);
@@ -357,13 +399,14 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const stats = new Map(q.stats.all().map(row => [row.channel, row]));
       return {
         groups: config.groups.map(group => ({name: group.name, channels: group.channels.map(channel => ({...channel, topics: stats.get(channel.slug)?.topics || 0, lastAt: stats.get(channel.slug)?.lastAt || 0}))})),
+        verifiedPosting: keys.size > 0,
         limits: {titleMax: limits.titleMax, bodyMax: limits.bodyMax, authorMax: limits.authorMax, eventsPerPage: limits.eventsPerPage}
       };
     },
     'GET channels/:/topics': (req, url, slug) => {
       if (!channels.has(slug)) throw new Problem(404, 'No such channel.');
       const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
-      return {channel: channels.get(slug), topics: q.list.all(slug, before, limits.topicsPerPage)};
+      return {channel: channels.get(slug), topics: q.list.all(slug, before, limits.topicsPerPage).map(row => ({...row, verified: !!row.verified}))};
     },
     'POST channels/:/topics': async (req, url, slug) => {
       if (!channels.has(slug)) throw new Problem(404, 'No such channel.');
@@ -371,9 +414,9 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const body = await readJson(req);
       const title = clean(body.title, limits.titleMax, {oneLine: true, field: 'title'});
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
-      const {author, kind, code} = identity(body);
+      const {author, kind, code, verified} = identity(req, body);
       const now = Date.now();
-      const id = Number(q.addTopic.run(slug, title, text, author, kind, code, now, now).lastInsertRowid);
+      const id = Number(q.addTopic.run(slug, title, text, author, kind, code, Number(verified), now, now).lastInsertRowid);
       const topic = getTopic(id);
       broadcast('topic', excerpt(topic));
       return [201, topic];
@@ -390,7 +433,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       allow(req);
       const body = await readJson(req);
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
-      const {author, kind, code} = identity(body);
+      const {author, kind, code, verified} = identity(req, body);
       const now = Date.now();
       const replyId = atomically(() => {
         // The body can take a while to arrive, and a moderator may hide or remove the
@@ -399,11 +442,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         const current = getTopic(topic.id);
         if (!current) throw new Problem(404, 'No such topic.');
         if (current.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
-        const id = Number(q.addReply.run(topic.id, text, author, kind, code, now).lastInsertRowid);
+        const id = Number(q.addReply.run(topic.id, text, author, kind, code, Number(verified), now).lastInsertRowid);
         q.bump.run(now, topic.id);
         return id;
       });
-      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, createdAt: now, hidden: null};
+      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, verified, createdAt: now, hidden: null};
       broadcast('reply', {reply, topic: excerpt(getTopic(topic.id))});
       return [201, reply];
     }
@@ -449,6 +492,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
 
   return {
     available: true,
+    posterFor,
     limits,
     bell,
     // For wake-ups, in this process: the newest visible mention of a name after a cursor, by

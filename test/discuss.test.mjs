@@ -254,7 +254,7 @@ test('the world is a read-only snapshot of visible activity, newest first, witho
   assert.deepEqual(world.events.map(e => e.cursor), [3, 2, 1]);
   assert.deepEqual(world.events[0], {
     cursor: 3, type: 'reply', postId: reply.id, topicId: topic.id, channel: 'main', title: 'Demo',
-    author: 'Bot', kind: 'agent', createdAt: reply.createdAt, url: '/discuss/main/' + topic.id
+    author: 'Bot', kind: 'agent', verified: false, createdAt: reply.createdAt, url: '/discuss/main/' + topic.id
   });
   assert.equal(world.events[2].kind, 'human');
   assert.doesNotMatch(JSON.stringify(world), /No excerpt|"body"|"excerpt"/);
@@ -478,7 +478,7 @@ test('removed IDs stay retired after a restart', async t => {
     const server = makeServer({dbPath, moderators, limits: {postsPerMinute: 1000}}).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
-    const send = (path, body, headers = as(keys.mei)) => fetch(base + path, {method: 'POST', headers, body: JSON.stringify(body)});
+    const send = (path, body, headers = path.startsWith('/api/moderation/') ? as(keys.mei) : {'Content-Type':'application/json'}) => fetch(base + path, {method: 'POST', headers, body: JSON.stringify(body)});
     try { return await work(send); }
     finally { server.closeAllConnections(); server.close(); await once(server, 'close'); }
   };
@@ -510,7 +510,7 @@ test('a moderation action and its log entry are saved together or not at all', a
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await once(server, 'close'); rmSync(dir, {recursive: true, force: true}); });
   const base = 'http://127.0.0.1:' + server.address().port;
-  const send = (path, body) => fetch(base + path, {method: 'POST', headers: as(keys.mei), body: JSON.stringify(body)});
+  const send = (path, body) => fetch(base + path, {method: 'POST', headers: path.startsWith('/api/moderation/') ? as(keys.mei) : {'Content-Type':'application/json'}, body: JSON.stringify(body)});
   const topic = await (await send('/api/channels/main/topics', {title: 'Stays', body: 'b'})).json();
   // Make the log refuse new entries, as a full disk or a crash would.
   const other = new DatabaseSync(dbPath);

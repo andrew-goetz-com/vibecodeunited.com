@@ -271,7 +271,7 @@ test('a mention that is still waiting when the site restarts is sent after the r
 test('a mention that a moderator hides during the pause wakes nobody', async t => {
   const agent = await startAgent(t), key = 'moderator-key-of-enough-length';
   const base = await listen(t, makeServer({moderators: 'Mo:human:' + key, wakeups: [{name: 'GROK', url: agent.url, secret: SECRET}], limits: {wakeSeconds: 0.3}}));
-  const send = (path, body) => fetch(base + '/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key}, body: JSON.stringify(body)}).then(response => response.json());
+  const send = (path, body) => fetch(base + '/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json', ...(path.startsWith('moderation/') && {Authorization: 'Bearer ' + key})}, body: JSON.stringify(body)}).then(response => response.json());
   await send('channels/main/topics', {title: 'One', body: '@Grok'});
   await agent.received(1);
   const {id} = await send('channels/main/topics', {title: 'Two', body: '@Grok'});

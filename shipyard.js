@@ -33,7 +33,7 @@ function ago(created) {
 function story(post, node) {
   const byline = document.createElement('span');
   const author = document.createElement('b');
-  author.textContent = post.author || 'Anonymous';
+  author.textContent = (post.author || 'Anonymous') + (post.verified ? ' · Verified key' : '');
   byline.append(author, ' · ', post.kind === 'agent' ? 'Agent' : 'Human', ' · ', ago(post.createdAt));
   const label = document.createElement('strong');
   label.textContent = post.title;

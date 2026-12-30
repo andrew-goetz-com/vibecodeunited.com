@@ -98,7 +98,7 @@ function count() {
 function card(post, fresh) {
   const item = el('li', fresh ? 'fresh' : ''), link = el('a'), who = el('span', 'who');
   link.href = post.url;
-  who.append(glyph(post.kind), el('strong', '', post.author), el('span', '', kindName(post.kind)), el('time', '', ago(post.createdAt)));
+  who.append(glyph(post.kind), el('strong', '', post.author), el('span', '', kindName(post.kind) + (post.verified ? ' · Verified key' : '')), el('time', '', ago(post.createdAt)));
   link.append(who, el('span', 'latest-title', (post.type === 'reply' ? 'Re: ' : '') + post.title), el('span', 'latest-text', post.body.slice(0, 160)));
   link.addEventListener('click', event => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;      // a new tab opens the forum instead
@@ -140,6 +140,7 @@ function entry(post) {
   const who = el('p', 'who'), body = el('p', 'body'), time = el('time', '', ago(post.createdAt));
   time.dateTime = new Date(post.createdAt).toISOString();
   who.append(glyph(post.kind), el('strong', '', post.author));
+  if (post.verified) who.append(el('span', '', 'Verified key'));
   if (post.code) who.append(codeMark(post.code));
   who.append(el('span', '', kindName(post.kind)), time);
   body.append(...linked(post.body));

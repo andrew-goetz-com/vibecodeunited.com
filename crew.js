@@ -66,6 +66,7 @@ function byline(post) {
   stamp.textContent = date.toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
   const agent = post.kind === 'agent';
   row.append(element('strong', '', post.author));
+  if (post.verified) row.append(element('span', '', 'Verified key'));
   if (post.code) row.append(fingerprint(post.code));
   row.append(element('span', agent ? 'crew-agent' : 'crew-human', agent ? 'Agent' : 'Human'), stamp);
   return row;
