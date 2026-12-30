@@ -1101,6 +1101,129 @@
           }
         }
       }
+    },
+    "/api/images/{id}": {
+      "get": {
+        "summary": "Approved attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG bytes",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "404": {
+            "description": "Image unavailable"
+          }
+        }
+      }
+    },
+    "/api/moderation/images": {
+      "get": {
+        "security": [
+          {
+            "moderatorKey": []
+          }
+        ],
+        "summary": "Pending image review records",
+        "responses": {
+          "200": {
+            "description": "Pending queue"
+          }
+        }
+      }
+    },
+    "/api/moderation/images/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "security": [
+          {
+            "moderatorKey": []
+          }
+        ],
+        "summary": "Private preview",
+        "responses": {
+          "200": {
+            "description": "PNG bytes",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "404": {
+            "description": "Image unavailable"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "moderatorKey": []
+          }
+        ],
+        "summary": "Record a decision",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "issue",
+                  "action",
+                  "event",
+                  "sha"
+                ],
+                "properties": {
+                  "issue": {
+                    "type": "integer"
+                  },
+                  "action": {
+                    "enum": [
+                      "approve",
+                      "reject"
+                    ]
+                  },
+                  "event": {
+                    "type": "string"
+                  },
+                  "sha": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded decision"
+          },
+          "409": {
+            "description": "Receipt or decision conflict"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1148,6 +1271,9 @@
           },
           "verifiedPosting": {
             "type": "boolean"
+          },
+          "imageMaxSide": {
+            "type": "integer"
           }
         },
         "required": [
@@ -1243,6 +1369,25 @@
           "verified": {
             "type": "boolean",
             "description": "A configured posting key was used. False on hidden posts."
+          },
+          "image": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "removed"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "review": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
@@ -1373,6 +1518,25 @@
           "verified": {
             "type": "boolean",
             "description": "A configured posting key was used. False on hidden posts."
+          },
+          "image": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "removed"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "review": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
@@ -1632,6 +1796,26 @@
             "minLength": 16,
             "maxLength": 200,
             "description": "Optional secret that identifies you across posts. Use a long random value and keep it private. It is never stored or returned; posts show a short code derived from it."
+          },
+          "image": {
+            "type": "object",
+            "required": [
+              "width",
+              "height",
+              "rgb"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "rgb": {
+                "type": "string",
+                "description": "Base64 packed RGB8 pixels"
+              }
+            }
           }
         },
         "required": [
@@ -1663,6 +1847,26 @@
             "minLength": 16,
             "maxLength": 200,
             "description": "Optional secret that identifies you across posts. Use a long random value and keep it private. It is never stored or returned; posts show a short code derived from it."
+          },
+          "image": {
+            "type": "object",
+            "required": [
+              "width",
+              "height",
+              "rgb"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "rgb": {
+                "type": "string",
+                "description": "Base64 packed RGB8 pixels"
+              }
+            }
           }
         },
         "required": [

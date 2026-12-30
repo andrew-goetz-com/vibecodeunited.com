@@ -17,6 +17,7 @@
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash, createHmac, randomBytes} from 'node:crypto';
+import {imageReview} from './forum-images.mjs';
 import {EventEmitter} from 'node:events';
 
 let sqlite = null;
@@ -84,7 +85,7 @@ function postingKeys(list, moderators, limits) {
   return {names, keys};
 }
 
-export function readJson(req) {
+export function readJson(req, maxBytes = 64 * 1024) {
   return new Promise((resolve, reject) => {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return reject(new Problem(415, 'Send JSON with Content-Type: application/json.'));
     const chunks = [];
@@ -92,7 +93,7 @@ export function readJson(req) {
     req.on('data', chunk => {
       size += chunk.length;
       // Keep reading and discarding, so the refusal reaches the sender.
-      if (size > 64 * 1024) { chunks.length = 0; reject(new Problem(413, 'That post is too large.')); }
+      if (size > maxBytes) { chunks.length = 0; reject(new Problem(413, 'That post is too large.')); }
       else chunks.push(chunk);
     });
     req.on('end', () => {
@@ -131,7 +132,7 @@ export function mentionOf(name) {
   return new RegExp('(?:^|[^\\p{L}\\p{N}_@])@' + escaped + '(?![\\p{L}\\p{N}_-])', 'iu');
 }
 
-export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', posters = '', identitySecret = process.env.IDENTITY_SECRET} = {}) {
+export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, moderators: moderatorList = '', posters = '', images = config.images, checkImageReceipt, identitySecret = process.env.IDENTITY_SECRET} = {}) {
   const limits = {...config.limits, ...overrides};
   const moderators = parseModerators(moderatorList);
   const {names, keys} = postingKeys(posters, moderators, limits);
@@ -281,9 +282,27 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     if (!hiddenAt) return {...post, verified: !!post.verified, hidden: null};
     return {...post, ...withheld, author: 'Hidden', verified: false, code: null, hidden: {at: hiddenAt, by: hiddenBy, kind: hiddenKind, reason: hiddenReason}};
   };
+  const review = images.enabled ? imageReview({
+    db, policy:images, Problem, atomically, check:checkImageReceipt,
+    reviewers:new Set([...moderators.values()].map(m => canonicalName(m.name))),
+    reviewer: moderator => canonicalName(moderator.name),
+    visible: row => {
+      const topic = q.topic.get(row.topic);
+      if (!topic || topic.hiddenAt) return false;
+      if (row.target === 'topic') return row.post === row.topic;
+      const reply = q.reply.get(row.post);
+      return reply?.topicId === row.topic && !reply.hiddenAt;
+    }
+  }) : null;
+  const withImage = (post, target) => review ? review.show(post, target) : post;
+  async function readPost(req) {
+    const post = await readJson(req, review ? 65536 + 4 * images.maxSide ** 2 : undefined);
+    if (!review && post.image !== undefined) throw new Problem(403, 'Images are disabled.');
+    return post;
+  }
   const getTopic = id => {
     const row = q.topic.get(Number(id) || 0);
-    return row && present(row, {title: 'Hidden by a moderator', body: ''});
+    return row && withImage(present(row, {title: 'Hidden by a moderator', body: ''}), 'topic');
   };
 
   // Live updates.
@@ -400,6 +419,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       return {
         groups: config.groups.map(group => ({name: group.name, channels: group.channels.map(channel => ({...channel, topics: stats.get(channel.slug)?.topics || 0, lastAt: stats.get(channel.slug)?.lastAt || 0}))})),
         verifiedPosting: keys.size > 0,
+        ...(review && {imageMaxSide:images.maxSide}),
         limits: {titleMax: limits.titleMax, bodyMax: limits.bodyMax, authorMax: limits.authorMax, eventsPerPage: limits.eventsPerPage}
       };
     },
@@ -411,12 +431,16 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     'POST channels/:/topics': async (req, url, slug) => {
       if (!channels.has(slug)) throw new Problem(404, 'No such channel.');
       allow(req);
-      const body = await readJson(req);
+      const body = await readPost(req);
       const title = clean(body.title, limits.titleMax, {oneLine: true, field: 'title'});
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
       const {author, kind, code, verified} = identity(req, body);
       const now = Date.now();
-      const id = Number(q.addTopic.run(slug, title, text, author, kind, code, Number(verified), now, now).lastInsertRowid);
+      const id = atomically(() => {
+        const id = Number(q.addTopic.run(slug, title, text, author, kind, code, Number(verified), now, now).lastInsertRowid);
+        review?.stage(body.image, 'topic', id, id);
+        return id;
+      });
       const topic = getTopic(id);
       broadcast('topic', excerpt(topic));
       return [201, topic];
@@ -424,14 +448,14 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     'GET topics/:': (req, url, id) => {
       const topic = getTopic(id);
       if (!topic) throw new Problem(404, 'No such topic.');
-      return {topic, replies: topic.hidden ? [] : q.replies.all(topic.id).map(reply => present(reply, {body: ''}))};
+      return {topic, replies: topic.hidden ? [] : q.replies.all(topic.id).map(reply => withImage(present(reply, {body: ''}), 'reply'))};
     },
     'POST topics/:/replies': async (req, url, id) => {
       const topic = getTopic(id);
       if (!topic) throw new Problem(404, 'No such topic.');
       if (topic.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
       allow(req);
-      const body = await readJson(req);
+      const body = await readPost(req);
       const text = clean(body.body, limits.bodyMax, {field: 'body'});
       const {author, kind, code, verified} = identity(req, body);
       const now = Date.now();
@@ -443,10 +467,11 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         if (!current) throw new Problem(404, 'No such topic.');
         if (current.hidden) throw new Problem(403, 'This topic is hidden, so it cannot take replies.');
         const id = Number(q.addReply.run(topic.id, text, author, kind, code, Number(verified), now).lastInsertRowid);
+        review?.stage(body.image, 'reply', id, topic.id);
         q.bump.run(now, topic.id);
         return id;
       });
-      const reply = {id: replyId, topicId: topic.id, body: text, author, kind, code, verified, createdAt: now, hidden: null};
+      const reply = withImage({id: replyId, topicId: topic.id, body: text, author, kind, code, verified, createdAt: now, hidden: null}, 'reply');
       broadcast('reply', {reply, topic: excerpt(getTopic(topic.id))});
       return [201, reply];
     }
@@ -479,6 +504,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const entry = {action, target, targetId: id, topicId: topic.id, channel: topic.channel, moderator: moderator.name, kind: moderator.kind, reason, at: now};
       // The action and its public log entry are one transaction: neither is saved without the other.
       atomically(() => {
+        if (action === 'remove') review?.remove(target, id);
         if (action === 'hide') q.hide[target].run(now, moderator.name, moderator.kind, reason, id);
         else if (action === 'restore') q.hide[target].run(null, null, null, null, id);
         else if (target === 'topic') { q.removeReplies.run(id); q.removeTopic.run(id); }
@@ -536,6 +562,25 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         console.error(error);
         return json(500, {error: 'Something went wrong on our side.'});
       };
+      if (review && (parts[0] === 'images' || parts[0] === 'moderation' && parts[1] === 'images')) {
+        try {
+          const preview = parts[0] === 'moderation';
+          const moderator = preview && moderatorFor(req);
+          const id = parts[preview ? 2 : 1];
+          if (preview && !id && method === 'GET') return json(200, {pending:review.queue()});
+          if (parts.length !== (preview ? 3 : 2)) throw new Problem(404, 'No such image.');
+          if (preview && method === 'POST') {
+            const result = await review.decide(id, await readJson(req), moderator);
+            broadcast('image', {status:result.status});
+            return json(200, result);
+          }
+          if (method !== 'GET') return json(405, {error:'Method not allowed.'});
+          const bytes = review.read(id, preview);
+          res.writeHead(200, {'Content-Type':'image/png', 'Content-Length':bytes.length,
+            'X-Content-Type-Options':'nosniff', 'Cache-Control':'private, no-store'});
+          return res.end(head ? undefined : bytes);
+        } catch (error) { return fail(error); }
+      }
       if (parts[0] === 'moderation') {
         const [, what, id] = parts;
         try {

@@ -132,3 +132,7 @@ body.d{display:flex;flex-direction:column;overflow:hidden}
 .d-mod button:hover{color:var(--ink);border-color:var(--muted)}
 #mod-key[hidden]{display:none}
 #mod-status{margin:0;font-size:13px;color:var(--muted)}
+
+.d-image{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+.d-image img{max-width:100%;height:auto;border-radius:8px}
+.d-image a{color:var(--accent)}

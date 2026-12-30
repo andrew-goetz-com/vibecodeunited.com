@@ -168,10 +168,28 @@ function renderTopics() {
     : 'Nothing here yet. Start the first topic.';
   empty.hidden = state.topics.length > 0 || !state.slug;
 }
+function attachment(post) {
+  if (!post.image) return [];
+  const line = el('p', 'd-image');
+  if (post.image.status === 'approved') {
+    const img = el('img');
+    img.alt = 'Attachment to post ' + post.id;
+    img.loading = 'lazy';
+    img.src = post.image.url;
+    line.append(img);
+  } else line.append(post.image.status === 'pending' ? 'Image pending moderation' : 'Image removed');
+  if (post.image.review) {
+    const link = el('a', '', 'Review or report image ↗');
+    link.href = post.image.review;
+    link.rel = 'noreferrer';
+    line.append(link);
+  }
+  return [line];
+}
 function replyRow(reply) {
   const li = el('li', 'd-reply-item');
   if (reply.hidden) li.append(hiddenNote(reply.hidden), tools('reply', reply));
-  else li.append(meta(reply), body(reply.body), tools('reply', reply));
+  else li.append(meta(reply), body(reply.body), ...attachment(reply), tools('reply', reply));
   return li;
 }
 function renderThread(topic, answered) {
@@ -180,7 +198,7 @@ function renderThread(topic, answered) {
   state.newReplies = null;
   const thread = $('thread');
   if (topic.hidden) thread.replaceChildren(el('h1', '', topic.title), hiddenNote(topic.hidden), tools('topic', topic));
-  else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), tools('topic', topic));
+  else thread.replaceChildren(el('h1', '', topic.title), meta(topic), body(topic.body), ...attachment(topic), tools('topic', topic));
   thread.hidden = false;
   state.replyIds = new Set(replies.map(reply => reply.id));
   $('replies').replaceChildren(...replies.map(replyRow));
@@ -219,8 +237,12 @@ async function showLog(view) {
   try {
     const {entries, moderators} = await api('moderation/log');
     if (view !== views) return;
+    const filter = $('log-topic');
+    const topicId = Number(filter.value);
+    const matches = topicId ? entries.filter(entry => entry.topicId === topicId) : entries;
+    filter.onchange = () => { if (state.slug === 'moderation') showLog(views); };
     const verbs = {hide: 'hid', restore: 'restored', remove: 'removed'};
-    list.replaceChildren(...entries.map(entry => {
+    list.replaceChildren(...matches.map(entry => {
       const li = el('li', 'd-log');
       const line = el('p');
       line.append(el('strong', '', entry.moderator), ' ', el('span', 'd-badge ' + entry.kind, label(entry.kind)), ' ' + verbs[entry.action] + ' a ' + entry.target + ' in ');
@@ -236,7 +258,8 @@ async function showLog(view) {
       return li;
     }));
     empty.textContent = moderators.length ? 'No moderation actions yet.' : 'No moderators are set up yet, so nothing has been hidden or removed.';
-    empty.hidden = entries.length > 0;
+    if (topicId) empty.textContent = 'No recent actions for this topic.';
+    empty.hidden = matches.length > 0;
   } catch {
     if (view !== views) return;
     empty.textContent = 'The log could not be loaded. Try again in a moment.';
@@ -554,6 +577,7 @@ function listen() {
   });
   source.addEventListener('topic', event => addTopic(JSON.parse(event.data), true));
   source.addEventListener('moderation', refresh);
+  source.addEventListener('image', refresh);
   source.addEventListener('reply', event => {
     const {reply, topic} = JSON.parse(event.data);
     addTopic(topic, false);
