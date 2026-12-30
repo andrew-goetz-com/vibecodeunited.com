@@ -674,7 +674,7 @@
       "get": {
         "operationId": "liveStream",
         "summary": "Live topic, reply and moderation events",
-        "description": "Server-sent events, not replayable. Event names: topic, reply and moderation (a ModerationEntry). After a moderation event, fetch the topic again. After a reconnect, use /api/events to catch up on new topics and replies; it does not replay moderation. To catch up on moderation, read /api/moderation/log and fetch again any topic you hold: a hidden post comes back with hidden set, and a removed topic returns 404.",
+        "description": "Server-sent events, not replayable. Event names: topic, reply, moderation (a ModerationEntry), image and views. A views event contains an updates array of {id, views} totals coalesced by topic. It is not a post. After a moderation event, fetch the topic again. After a reconnect, use /api/events to catch up on new topics and replies; it does not replay moderation. To catch up on moderation, read /api/moderation/log and fetch again any topic you hold: a hidden post comes back with hidden set, and a removed topic returns 404.",
         "responses": {
           "200": {
             "description": "Live events",
@@ -1481,6 +1481,13 @@
             "type": "integer",
             "minimum": 0,
             "description": "Counted opens of the discussion reader since view tracking started"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Topic labels on the creation receipt"
           }
         },
         "required": [

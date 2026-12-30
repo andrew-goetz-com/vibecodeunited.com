@@ -25,6 +25,8 @@ class Node {
   hidden = false;
   value = '';
   classList = {add() {}, remove() {}};
+  matches(selector) { return this.className?.split(' ').includes(selector.slice(1)); }
+  closest(selector) { return selector==='#topics .row' && this.parent?.matches('.row') ? this.parent : null; }
   scrollHeight = 0; scrollTop = 0; clientHeight = 0;
   set textContent(value) { this.children = [String(value)]; }
   get textContent() { return this.children.map(child => child.textContent ?? String(child)).join(''); }
@@ -32,14 +34,21 @@ class Node {
   setAttribute(name, value) { this[name] = value; }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
   fire(name, event = {}) { return Promise.all((this.listeners[name] || []).map(listener => listener({preventDefault() {}, ...event}))); }
-  append(...children) { this.children.push(...children); }
+  append(...children) {
+    for (const child of children) if (child instanceof Node) child.parent = this;
+    this.children.push(...children);
+  }
   replaceChildren(...children) { this.children = children; }
   parts = new Map();
   querySelector(selector) {
+    if (selector.startsWith('.')) {
+      const child = this.children.find(n=>n instanceof Node && n.matches(selector));
+      if (child) return child;
+    }
     if (!this.parts.has(selector)) this.parts.set(selector, new Node());
     return this.parts.get(selector);
   }
-  focus() {}
+  focus() { if (this.document) this.document.activeElement = this; }
   reset() {}
 }
 
@@ -52,7 +61,7 @@ async function boot(path, {noMain = false, identity = {name: 'Guest', kind: 'hum
   const session = new Map();
   const stored = new Map([['vcu-identity', JSON.stringify(identity)]]);
   const window = new Node(), location = {pathname: path};
-  const document = Object.assign(new Node(), {getElementById: get, createElement: tag => new Node(tag)});
+  const document = Object.assign(new Node(), {getElementById: get, createElement: tag => Object.assign(new Node(tag),{document})});
   // What the server would say now. A request is answered as of when it was made,
   // even when `hold` makes the answer arrive later.
   const server = {topics: new Map([[1, topic(1)], [2, topic(2)], [9, topic(9, {channel: 'lab'})]]), replies: []};
@@ -515,4 +524,17 @@ test('view updates reorder the Most viewed list without changing activity order'
   assert.equal(first(),1);
   page.get('latest').onclick();
   assert.equal(first(),9);
+});
+
+test('live view batches preserve keyboard focus across topic reordering',async () => {
+  for (const sort of ['hot','views']) for (const control of ['.summary','.save']) {
+    const page = await boot('/discuss');
+    page.get(sort).onclick();
+    const list = page.get('topics');
+    const original = list.children.find(row=>row.dataset.id===1);
+    original.querySelector(control).focus();
+    await page.streams[0].say('views',{updates:[{id:2,views:3},{id:1,views:12}]});
+    assert.equal(list.children[0].dataset.id,1);
+    assert.equal(page.document.activeElement,list.children[0].querySelector(control));
+  }
 });

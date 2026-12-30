@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {makeServer} from '../server.mjs';
-import {topicTags} from '../forum-activity.mjs';
+import {createActivity,topicTags} from '../forum-activity.mjs';
 
 const key = 'moderation-only-for-this-test';
 async function start(t, options={}) {
@@ -50,6 +50,7 @@ test('only explicit view receipts count, survive restart and leave activity orde
   const row = (await again.get('channels/main/topics')).topics[0];
   assert.equal(row.views,2);
   assert.deepEqual(row.tags,['charts']);
+  assert.deepEqual(topic.tags,row.tags);
   const data = await again.get('activity');
   assert.equal(sum(data.metrics.views),2);
   assert.equal(data.metrics.views.before,null);
@@ -99,4 +100,27 @@ test('charts include older pages and exclude hidden replies, hidden topics and r
 test('trend labels prefer literal hashtags and cap the number per topic',()=>{
   assert.deepEqual(topicTags({title:'#One #one #Two #three #four',excerpt:'',channel:'main'}),['one','two','three']);
   assert.deepEqual(topicTags({title:'Any ideas?',excerpt:'',channel:'ideas-and-decisions'}),['ideas']);
+});
+
+test('active channel views update warm buckets, skip retired channels and roll across hours',t=>{
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`
+    CREATE TABLE settings(name TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE topics(id INTEGER PRIMARY KEY, title TEXT, body TEXT, channel TEXT, kind TEXT, created_at INTEGER, hidden_at INTEGER);
+    CREATE TABLE replies(topic_id INTEGER, created_at INTEGER, hidden_at INTEGER);
+    INSERT INTO topics VALUES(1,'A','B','main','human',0,NULL),(2,'C','D','retired','agent',0,NULL);
+  `);
+  const hour = 3600000;
+  let now = 1000*hour;
+  const activity = createActivity(db,new Set(['main']),()=>now);
+  assert.equal(activity.view(2),null);
+  assert.equal(sum(activity.summary(1).metrics.views),0);
+  assert.equal(activity.view(1),1);
+  assert.equal(activity.summary(1).metrics.views.values.at(-1),1);
+  now+=hour;
+  assert.equal(activity.view(1),2);
+  assert.deepEqual(activity.summary(1).metrics.views.values.slice(-2),[1,1]);
+  now+=46*hour;
+  assert.equal(activity.summary(1).metrics.views.before,2);
 });

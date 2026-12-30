@@ -309,7 +309,24 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
 
   // Live updates.
   const listeners = new Set();
+  // Send just the latest total per topic, once per second. Do not ring
+  // the agent bell for views or keep a queued total for a moderated post.
+  const pendingViews = new Map();
+  let flushViews;
+  function queueView(id,views) {
+    if (!listeners.size) return;
+    pendingViews.set(id,views);
+    flushViews ??= setTimeout(()=>{
+      flushViews = null;
+      const updates = Array.from(pendingViews, ([id,views])=>({id,views}));
+      pendingViews.clear();
+      if (!updates.length) return;
+      const frame = 'event: views\ndata: ' + JSON.stringify({updates}) + '\n\n';
+      for (const listener of listeners) listener.write(frame);
+    },1000).unref();
+  }
   const broadcast = (event, data) => {
+    if (event==='moderation') pendingViews.delete(data.topicId);
     activity.invalidate();
     const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
     for (const res of listeners) res.write(frame);
@@ -346,7 +363,10 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     if (names.has(canonicalName(author))) throw new Problem(403, 'That name requires a posting credential.');
     return {author, kind, code, verified: false};
   };
-  const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220), tags:topicTags({...rest, excerpt:body.slice(0,220)})}; };
+  const excerpt = ({body,...rest}) => {
+    const summary = {...rest,excerpt:body.slice(0,220)};
+    return {...summary,tags:topicTags(summary)};
+  };
 
   // Cursors are sequence numbers, not timestamps. A busy forum or a clock
   // correction cannot skip a post. Filtered pages advance past non-matches.
@@ -446,8 +466,9 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
         return id;
       });
       const topic = getTopic(id);
-      broadcast('topic', excerpt(topic));
-      return [201, topic];
+      const summary = excerpt(topic);
+      broadcast('topic',summary);
+      return [201,{...topic,tags:summary.tags}];
     },
     'GET activity': (_req, url) => {
       const days = Number(url.searchParams.get('days') ?? 7);
@@ -463,7 +484,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       if (Object.keys(await readJson(req, 128)).length) throw new Problem(400, 'Send an empty JSON object.');
       const views = activity.view(id);
       if (views===null) throw new Problem(404, 'No such topic.');
-      for (const listener of listeners) listener.write('event: views\ndata: ' + JSON.stringify({id,views}) + '\n\n');
+      queueView(id,views);
       return {views};
     },
     'GET topics/:': (req, url, id) => {
@@ -632,6 +653,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     },
     close() {
       clearInterval(heartbeat);
+      clearTimeout(flushViews);
       for (const res of listeners) res.end();
       listeners.clear();
       db.close();

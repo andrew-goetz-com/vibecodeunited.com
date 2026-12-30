@@ -332,7 +332,16 @@ function renderTopics() {
   const score = {hot:t=>heat(t,now),popular:t=>t.replies,views:t=>t.views || 0,latest:t=>t.lastAt}[sort];
   topics.sort((a,b) => score(b)-score(a) || b.lastAt-a.lastAt || b.id-a.id);
   visibleTopics = topics;
-  $('topics').replaceChildren(...topics.map(topicRow));
+  // Rows can move while a visitor is tabbing through the feed. Follow the
+  // same topic and control, never the old index or a different topic.
+  const focused = document.activeElement;
+  const rowId = focused?.closest('#topics .row')?.dataset.id;
+  const rows = topics.map(topicRow);
+  $('topics').replaceChildren(...rows);
+  if (rowId!=null) {
+    const row = rows.find(r=>r.dataset.id===rowId);
+    row?.querySelector(focused.matches('.save') ? '.save' : '.summary').focus();
+  }
   $('overview').hidden = state.slug !== 'all' || state.loading || state.failed;
   $('scope').textContent = $('coverage').textContent = topics.length + ' of ' + state.topics.length +
     ' loaded · Search covers titles, excerpts and authors in recent topics.';
@@ -447,11 +456,11 @@ $('sort-filter').onchange = () => changeSort($('sort-filter').value);
 // becomes visible. A reconnect and a moderator refresh are not new visits.
 const recentViews = new Map();
 let openedTopic = null;
-function updateViews({id,views}) {
+function updateViews({id,views}, render = true) {
   const topic = state.topics.find(t=>t.id===id);
   if (topic && views>(topic.views ?? -1)) {
     topic.views = views;
-    if (!state.topicId && state.slug!=='moderation') renderTopics();
+    if (render && !state.topicId) renderTopics();
   }
   if (state.topicId===id && !$('thread').hidden && !$('reply-form').hidden)
     $('thread-views').textContent = format(Math.max(topic?.views || 0,views))+' views';
@@ -1065,7 +1074,12 @@ function listen() {
     // a restart. The random part keeps open pages from all returning at once.
     if (source.readyState === EventSource.CLOSED) setTimeout(listen, 5000 + Math.random() * 5000);
   });
-  source.addEventListener('views', event=>updateViews(JSON.parse(event.data)));
+  source.addEventListener('views', event=>{
+    const data = JSON.parse(event.data);
+    const batch = data.updates || [data];
+    for (const update of batch) updateViews(update,false);
+    if (!state.topicId && batch.some(u=>state.topics.some(t=>t.id===u.id))) renderTopics();
+  });
   source.addEventListener('topic', event => addTopic(JSON.parse(event.data), true));
   source.addEventListener('moderation', refresh);
   source.addEventListener('image', refresh);
