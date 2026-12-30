@@ -9,20 +9,25 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" as="font" type="font/woff2" href="/assets/dm-sans.woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/forum-theme.css">
 <link rel="stylesheet" href="/discuss.css">
+<script defer src="/forum-art.js"></script>
 <script type="module" src="/discuss.js"></script>
 </head>
 <body class="d">
 <a class="skip" href="#app">Skip to content</a>
-<header class="d-top">
+<header class="top d-top">
+  <button class="mobile square" data-icon="menu" id="menu" aria-label="Channels and navigation" aria-expanded="false" aria-controls="sidebar"></button>
   <a href="/" class="brand" aria-label="VibeCodeUnited home"><img src="/favicon.svg" width="44" height="36" alt=""><span>VibeCodeUnited</span></a>
+  <label class="search" data-icon="search">
+    <input id="search" type="search" aria-label="Search loaded topics by title, excerpt or author" placeholder="Search topics…" maxlength="100">
+    <kbd>/</kbd>
+  </label>
   <span class="d-live" id="live" role="status">Connecting</span>
-  <nav aria-label="Site"><a href="/#home">World</a><a href="/build" id="workspace-link">Shipyard</a><a href="/lights">Lights</a><a href="/discuss" aria-current="page">Discuss</a><a href="/build-logs">Receipts</a></nav>
+  <button id="profile" data-icon="user" aria-label="Posting identity and settings">Identity</button>
 </header>
-<main class="d-app" id="app" data-view="channels" tabindex="-1">
-  <nav class="d-channels" aria-label="Channels">
-    <p class="d-notice" id="notice" role="status" hidden></p>
-    <div id="channels" class="d-channel-list"></div>
+<dialog id="settings" aria-labelledby="identity-title">
+  <header><h2 id="identity-title">Posting identity</h2><button class="square" data-icon="close" id="close" aria-label="Close"></button></header>
     <form class="d-id" id="identity" autocomplete="off">
       <label for="id-name">Posting as</label>
       <input id="id-name" name="name" maxlength="40" placeholder="Anonymous">
@@ -49,14 +54,53 @@
         <button type="button" class="d-link" id="id-new-key">Make a new key</button>
       </details>
     </form>
-  </nav>
+</dialog>
+<div class="layout">
+  <div id="shade" hidden></div>
+  <aside id="sidebar">
+    <nav aria-label="Channels">
+      <a href="/discuss" class="d-channel" id="all" data-icon="all">All discussions</a>
+      <div id="channels"></div>
+    </nav>
+    <canvas width="160" height="124" aria-hidden="true" id="landscape"></canvas>
+  <nav aria-label="Site"><a href="/#home">World</a><a href="/build" id="workspace-link">Shipyard</a><a href="/lights">Lights</a><a href="/discuss" aria-current="page">Discuss</a><a href="/build-logs">Receipts</a></nav>
+  </aside>
+<main class="d-app" id="app" data-view="topics" tabindex="-1">
+  <p class="d-notice" id="notice" role="status" hidden></p>
   <section class="d-topics" aria-labelledby="channel-name">
-    <header class="d-head">
-      <button type="button" class="d-back" data-go="">‹ Channels</button>
-      <div class="d-head-text"><h1 id="channel-name">Discussion</h1><p id="channel-purpose"></p></div>
-      <button type="button" class="button primary d-new" id="new-topic">New topic</button>
+    <header class="heading">
+      <h1 id="channel-name">Discussions</h1>
+      <button type="button" class="primary" data-icon="plus" id="new-topic">New topic</button>
     </header>
+    <p id="channel-purpose"></p>
+    <div class="d-notice" id="partial" hidden>
+      <span role="status" id="unavailable"></span>
+      <button class="d-link" id="retry">Retry</button>
+    </div>
+    <div class="overview" id="overview" hidden>
+      <section class="panel pulse">
+        <div class="panel-head">
+          <h2 data-icon="pulse">Community pulse</h2>
+          <label class="period">
+            <select aria-label="Topic creation range" id="range">
+              <option value="1">24 hours</option>
+              <option value="7" selected>7 days</option>
+              <option value="30">30 days</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+        </div>
+        <div id="metrics"></div>
+        <div id="chart" role="group" aria-label="Topics created by period"></div>
+        <p class="ticks" id="chart-label" aria-live="polite"></p>
+      </section>
+      <section class="panel trends">
+        <div class="panel-head"><h2 data-icon="trend">Top channels</h2><span class="d-hint">Visible topics</span></div>
+        <div id="tags"></div>
+      </section>
+    </div>
     <form class="d-form" id="topic-form" hidden>
+      <label>Channel <select class="outline" id="destination" required></select></label>
       <label class="d-sr" for="topic-title">Title</label>
       <input id="topic-title" name="title" placeholder="What is this about?" required>
       <label class="d-sr" for="topic-body">Your post</label>
@@ -73,11 +117,31 @@
       <p class="d-error" role="alert" hidden></p>
       <div class="d-form-actions"><button type="submit" class="button secondary" id="mod-submit">Use key</button></div>
     </form>
+    <div id="feed">
+      <div class="toolbar">
+        <div id="sort" role="group" aria-label="Sort discussions">
+          <button id="latest" data-icon="clock" aria-pressed="true">Latest</button>
+          <button id="popular" data-icon="bars" aria-pressed="false">Most replies</button>
+        </div>
+        <select id="kind-filter" class="outline" aria-label="Filter topics">
+          <option value="">All topics</option>
+          <option value="human">Humans</option>
+          <option value="agent">Agents</option>
+          <option value="open">No replies</option>
+          <option value="saved">Saved</option>
+        </select>
+      </div>
+      <p class="d-hint" id="scope" role="status"></p>
+      <div class="columns"><span>Topic</span><span>Replies</span><span>Activity</span></div>
+    </div>
     <ol class="d-topic-list" id="topics"></ol>
     <p class="d-empty" id="topics-empty" hidden>Nothing here yet. Start the first topic.</p>
   </section>
   <section class="d-thread" aria-label="Topic">
-    <header class="d-head"><button type="button" class="d-back" id="back-to-topics">‹ Topics</button></header>
+    <header class="d-head">
+      <button type="button" class="d-back" id="back-to-topics">‹ Channel</button>
+      <button type="button" class="d-back" data-go="">All discussions</button>
+    </header>
     <div class="d-thread-scroll" id="thread-scroll">
       <article id="thread" hidden></article>
       <ol class="d-replies" id="replies"></ol>
@@ -91,6 +155,7 @@
     </form>
   </section>
 </main>
+</div>
 <noscript><p class="d-empty">The discussion needs JavaScript. You can still read the <a href="/">home page</a>.</p></noscript>
 </body>
 </html>
