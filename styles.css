@@ -400,7 +400,9 @@ html:has(dialog[open]) { overflow: hidden }
 
 /* Cross-document View Transitions for navigation continuity (Issue #35).
    Only supported browsers opt in; others get normal navigation. */
-@view-transition { navigation: auto }
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto }
+}
 
 /* Shared landmarks persist across page navigations.
    Scope brand to header only to avoid duplicate names (intro also has .brand). */

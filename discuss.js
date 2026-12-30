@@ -175,6 +175,7 @@ function replyRow(reply) {
   return li;
 }
 function renderThread(topic, answered) {
+  $('workspace-link').href = topic.hidden ? '/build' : '/build?panel=forum&topic=' + topic.id;
   const known = new Set(answered.map(reply => reply.id));
   const replies = topic.hidden ? answered : [...answered, ...state.newReplies.filter(reply => !known.has(reply.id))];
   state.newReplies = null;
@@ -189,6 +190,7 @@ function renderThread(topic, answered) {
   document.title = topic.title + ' — VibeCodeUnited';
 }
 function clearThread(message = 'Pick a topic to read it here.') {
+  $('workspace-link').href = '/build';
   $('thread').hidden = true;
   $('replies').replaceChildren();
   state.replyIds = new Set();
@@ -203,6 +205,7 @@ async function showLog(view) {
   const again = state.slug === 'moderation';
   state.slug = 'moderation';
   state.topicId = null;
+  restoreDraft(null);
   state.topics = [];
   app.dataset.view = 'topics';
   document.title = 'Moderation log — VibeCodeUnited';
@@ -282,6 +285,7 @@ async function show(again = false) {
   // is never shown under another address.
   if (topicId !== state.topicId) {
     state.topicId = topicId;
+    restoreDraft(topicId);
     clearThread(topicId ? 'Loading topic…' : undefined);
   }
   if (!channel) {
@@ -343,6 +347,24 @@ async function show(again = false) {
     clearThread('That topic could not be found.');
   }
 }
+// The Shipyard and Discuss share the same tab-local reply draft. A pending
+// send remains locked until the author checks it in the original workspace.
+function restoreDraft(id) {
+  let draft;
+  try { if (id) draft = JSON.parse(sessionStorage.getItem('crew:reply:' + id)); } catch {}
+  $('reply-body').value = draft?.body || '';
+  $('reply-body').readOnly = !!draft?.pending;
+  $('reply-form').querySelector('[type=submit]').disabled = !!draft?.pending;
+  const error = $('reply-form').querySelector('.d-error');
+  error.hidden = !draft?.pending;
+  if (draft?.pending) error.textContent = 'Check the previous send in Shipyard before replying.';
+}
+$('reply-body').addEventListener('input', () => {
+  if (!state.topicId || $('reply-body').readOnly) return;
+  try { sessionStorage.setItem('crew:reply:' + state.topicId, JSON.stringify({body:$('reply-body').value})); } catch {}
+});
+addEventListener('pageshow', event => { if (event.persisted) restoreDraft(state.topicId); });
+
 function go(path, replace) {
   if (!replace) state.missing = '';
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
@@ -397,9 +419,10 @@ function wire(form, send) {
     event.preventDefault();
     error.hidden = true;
     button.disabled = true;
-    try { await send(new FormData(form)); form.reset(); }
+    const destination = state.topicId, original = $('reply-body').value;
+    try { await send(new FormData(form)); if (form !== $('reply-form') || (destination === state.topicId && $('reply-body').value === original)) form.reset(); }
     catch (problem) { error.textContent = problem.message; error.hidden = false; }
-    button.disabled = false;
+    button.disabled = form === $('reply-form') && $('reply-body').readOnly;
   });
   form.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
@@ -413,8 +436,14 @@ wire($('topic-form'), async data => {
 });
 wire($('reply-form'), async data => {
   // Ctrl + Enter can still reach the form in the moment it is hidden.
+  if ($('reply-body').readOnly) throw new Error('Check the previous send in Shipyard first.');
+  const destination = state.topicId;
   if ($('reply-form').hidden) throw new Error('The topic had not loaded yet, so this was not sent.');
   const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()}, postingKey);
+  try {
+    const key = 'crew:reply:' + destination;
+    if (JSON.parse(sessionStorage.getItem(key))?.body === data.get('body')) sessionStorage.removeItem(key);
+  } catch {}
   addReply(reply);
 });
 $('new-topic').addEventListener('click', () => {
@@ -580,6 +609,19 @@ try {
   if (mod.key) await signIn(mod.key).catch(() => {});
   renderModerator();
   await show();
+  if (state.slug === 'show-your-build' && !state.topicId && location.search === '?weekly=1' && !state.failed) {
+    const monday = new Date();
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    const title = 'What shipped · Week of ' + monday.toISOString().slice(0,10);
+    const existing = state.topics.find(item => item.title === title);
+    if (existing) await go('/discuss/show-your-build/' + existing.id, true);
+    else {
+      $('topic-form').hidden = false;
+      $('topic-title').value = title;
+      $('topic-body').placeholder = 'What shipped? Share a link, who built it, the tools and what broke.';
+      $('topic-body').focus();
+    }
+  }
   listen();
   setInterval(() => { renderTopics(); }, 60000);
 } catch {

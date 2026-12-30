@@ -27,3 +27,6 @@
 .tool-tags li { border:1px solid var(--line); border-radius:999px; padding:5px 10px; font-size:.84rem; color:var(--soft) }
 .receipt-actions { gap:14px }
 @media(max-width:520px) { .receipt-header { gap:8px }.receipt-header nav{width:100%}.receipt-search input{flex-basis:100%}.receipt-actions .button{width:100%} }
+
+.receipt-header{view-transition-name:vcu-header}
+.receipt-header .brand{view-transition-name:vcu-brand}

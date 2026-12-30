@@ -37,6 +37,10 @@ Run `npm start` and open [the district](http://localhost:3000/shipyard) or [Code
 - Open a thread, start a reply and switch views. Both layouts use the same mounted fields, user-selected identity and forum API. Topics can be linked directly with `?panel=forum&topic=1` (replace 1 with an existing topic ID). Drafts use session storage in this tab. If delivery is uncertain, check the discussion before retrying.
 - Workbench shows the project's public pull requests and prepares issues and Markdown build logs. Preview the issue or proposed file before continuing. The user reviews and submits on GitHub. This step has no GitHub write token, automatic commit, merge or deployment. The issue link can put public draft text in browser history.
 
+The Shipyard link in a Discuss thread opens the same topic in your last view. The reply draft follows in this tab. Full topic returns to Discuss. A pending Shipyard send stays locked until you check delivery there. On the Workbench preview, paste a public VCU issue or pull request link to check its author, title and status against GitHub. The link is a reference, not proof that its contents match your draft. No credentials or draft text are sent during lookup.
+
+Build receipts links to the current UTC week's shipping thread in Show your build. When no matching title appears in the latest topics, Discuss prepares a title for review. Nothing posts automatically.
+
 ### Adding a presentation
 
 The [template](shipyard.html) registers views through links in `#modes`. Give a new link its own path and `data-view` key, choose `data-layout="code"` or `data-layout="world"`, and map its path to the same template in the server's explicit route list. Scope new styles to that key, for example `body[data-view="terminal"]`. The key controls the saved choice. The layout controls whether the renderer is loaded.

@@ -74,6 +74,55 @@ function copy(label, text) {
   return [action, status];
 }
 
+// Never send draft text, login details or a visitor-supplied URL to the API.
+export async function verifyReceipt(value, change, request = fetch) {
+  const prefix = repo + (change ? '/pull/' : '/issues/');
+  const number = value.trim().slice(prefix.length);
+  if (!value.trim().startsWith(prefix) || !/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(Number(number)))
+    throw new Error('Paste the public VCU ' + (change ? 'pull request' : 'issue') + ' URL without extra parameters.');
+  const url = prefix + number;
+  const response = await request('https://api.github.com/repos/' + project + (change ? '/pulls/' : '/issues/') + number,
+    {redirect:'error', credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error('GitHub could not confirm this link. Check access and try again.');
+  const item = await response.json();
+  if (item.html_url !== url || item.number !== Number(number) || !item.user?.login || !item.title ||
+      (!change && item.pull_request) || (change && (!item.head?.sha || item.base?.repo?.full_name !== project)))
+    throw new Error('This link does not match a public VCU submission.');
+  return {url, title:item.title, author:item.user.login, status:item.merged ? 'merged' : item.state, sha:item.head?.sha};
+}
+
+function receiptPanel(change) {
+  const key = 'vcu-receipt-' + (change ? 'pr' : 'issue');
+  const section = el('section'), label = el('label', change ? 'Pull request link' : 'Issue link');
+  const input = el('input'), result = el('p','','b-note');
+  input.type = 'url';
+  input.placeholder = repo + (change ? '/pull/…' : '/issues/…');
+  try { input.value = sessionStorage.getItem(key) || ''; } catch {}
+  result.setAttribute('role','status');
+  const verify = button('Check on GitHub', async () => {
+    input.disabled = verify.disabled = true;
+    result.textContent = 'Checking public record…';
+    try {
+      const row = await verifyReceipt(input.value, change);
+      result.replaceChildren(link(row.title, row.url, 'b-all'), 'By @' + row.author + ' · ' + row.status);
+      if (row.sha) result.append(link('Review files · checked ' + row.sha.slice(0,7),row.url + '/files','b-all'));
+      try { sessionStorage.setItem(key,row.url); } catch {}
+    } catch (error) {
+      result.textContent = error.message + ' Your draft is still here.';
+    } finally { input.disabled = verify.disabled = false; }
+  });
+  input.addEventListener('input', () => {
+    result.replaceChildren();
+    try { sessionStorage.removeItem(key); } catch {}
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); verify.click(); }
+  });
+  label.append(input);
+  section.append(label,verify,result);
+  return section;
+}
+
 function preview(change, draft) {
   const panel = el('div', '', 'b-preview');
   panel.append(el('p', project + (change ? '/builds' : '/issues'), 'b-path'));
@@ -94,7 +143,7 @@ function preview(change, draft) {
       el('p', notice + ' Check your GitHub account before posting.', 'b-note'),
       link('Review issue on GitHub ↗', href, 'b-action'));
   }
-  panel.append(el('p', 'You submit on GitHub. Your draft stays here.', 'b-note'));
+  panel.append(el('p', 'You submit on GitHub. Return with the public link to check the author and status.', 'b-note'), receiptPanel(change));
   return panel;
 }
 
@@ -145,14 +194,17 @@ function editor(change) {
   });
   actions.append(submit, discard);
   fields.append(note, actions);
-  form.append(fields, output);
+  const wrapper = el('div');
+  form.append(fields);
+  wrapper.append(form, output);
 
   function snapshot() {
     if (change && !/^\d{4}-\d\d-\d\d$/.test(date)) date = new Date().toISOString().slice(0, 10);
     return {...Object.fromEntries(new FormData(form)), date};
   }
 
-  form.addEventListener('input', () => {
+  form.addEventListener('input', event => {
+    if (fields.hidden || !fields.contains(event.target)) return;
     try {
       sessionStorage.setItem(key, JSON.stringify(snapshot()));
       note.textContent = 'Draft saved in this tab. Only share public details.';
@@ -177,7 +229,7 @@ function editor(change) {
     output.replaceChildren(edit, preview(change, draft));
     edit.focus();
   });
-  return form;
+  return wrapper;
 }
 
 function feedPanel() {
