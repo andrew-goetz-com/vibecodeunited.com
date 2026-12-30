@@ -18,7 +18,7 @@ const api = async (path, body, key) => {
   const headers = {...(body && {'Content-Type': 'application/json'}), ...(key && {Authorization: 'Bearer ' + key})};
   const response = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', redirect: 'error', headers, body: body && JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'That did not work. Try again.');
+  if (!response.ok) throw Object.assign(new Error(data.error || 'That did not work. Try again.'), {rejected:response.status >= 400 && response.status < 500 && !!data.error});
   return data;
 };
 const ago = time => {
@@ -193,6 +193,7 @@ function replyRow(reply) {
   return li;
 }
 function renderThread(topic, answered) {
+  $('workspace-link').href = topic.hidden ? '/build' : '/build?panel=forum&topic=' + topic.id;
   const known = new Set(answered.map(reply => reply.id));
   const replies = topic.hidden ? answered : [...answered, ...state.newReplies.filter(reply => !known.has(reply.id))];
   state.newReplies = null;
@@ -207,6 +208,7 @@ function renderThread(topic, answered) {
   document.title = topic.title + ' — VibeCodeUnited';
 }
 function clearThread(message = 'Pick a topic to read it here.') {
+  $('workspace-link').href = '/build';
   $('thread').hidden = true;
   $('replies').replaceChildren();
   state.replyIds = new Set();
@@ -221,6 +223,7 @@ async function showLog(view) {
   const again = state.slug === 'moderation';
   state.slug = 'moderation';
   state.topicId = null;
+  restoreDraft(null);
   state.topics = [];
   app.dataset.view = 'topics';
   document.title = 'Moderation log — VibeCodeUnited';
@@ -305,6 +308,7 @@ async function show(again = false) {
   // is never shown under another address.
   if (topicId !== state.topicId) {
     state.topicId = topicId;
+    restoreDraft(topicId);
     clearThread(topicId ? 'Loading topic…' : undefined);
   }
   if (!channel) {
@@ -366,6 +370,35 @@ async function show(again = false) {
     clearThread('That topic could not be found.');
   }
 }
+// The Shipyard and Discuss share the same tab-local reply draft. A pending
+// send remains locked until the author checks it in the original workspace.
+const localReplies = new Map();
+function readReply(id) {
+  try { return JSON.parse(sessionStorage.getItem('crew:reply:' + id)); }
+  catch { return localReplies.get(id); }
+}
+function saveReply(id, draft) {
+  localReplies.set(id,draft);
+  try {
+    if (draft) sessionStorage.setItem('crew:reply:' + id, JSON.stringify(draft));
+    else sessionStorage.removeItem('crew:reply:' + id);
+  } catch {}
+}
+function restoreDraft(id) {
+  const draft = readReply(id);
+  $('reply-body').value = draft?.body || '';
+  $('reply-body').readOnly = !!draft?.pending;
+  $('reply-form').querySelector('[type=submit]').disabled = !!draft?.pending;
+  const error = $('reply-form').querySelector('.d-error');
+  error.hidden = !draft?.pending;
+  if (draft?.pending) error.textContent = 'Check the previous send in Shipyard before replying.';
+}
+$('reply-body').addEventListener('input', () => {
+  if (!state.topicId || $('reply-body').readOnly) return;
+  saveReply(state.topicId,{body:$('reply-body').value});
+});
+addEventListener('pageshow', event => { if (event.persisted) restoreDraft(state.topicId); });
+
 function go(path, replace) {
   if (!replace) state.missing = '';
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
@@ -418,11 +451,20 @@ function wire(form, send) {
   const button = form.querySelector('[type=submit]');
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (button.disabled) return;
     error.hidden = true;
     button.disabled = true;
-    try { await send(new FormData(form)); form.reset(); }
-    catch (problem) { error.textContent = problem.message; error.hidden = false; }
-    button.disabled = false;
+    const destination = state.topicId, original = $('reply-body').value;
+    try {
+      await send(new FormData(form));
+      if (form !== $('reply-form') || (destination === state.topicId && $('reply-body').value === original)) form.reset();
+    } catch (problem) {
+      if (form !== $('reply-form') || destination === state.topicId) {
+        error.textContent = problem.message;
+        error.hidden = false;
+      }
+    }
+    button.disabled = form === $('reply-form') && $('reply-body').readOnly;
   });
   form.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
@@ -436,8 +478,25 @@ wire($('topic-form'), async data => {
 });
 wire($('reply-form'), async data => {
   // Ctrl + Enter can still reach the form in the moment it is hidden.
+  if ($('reply-body').readOnly) throw new Error('Check the previous send in Shipyard first.');
+  const destination = state.topicId;
   if ($('reply-form').hidden) throw new Error('The topic had not loaded yet, so this was not sent.');
-  const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()}, postingKey);
+  const body = data.get('body');
+  const attempt = newKey();
+  saveReply(destination,{body,pending:true,attempt});
+  restoreDraft(destination);
+  let reply;
+  try {
+    reply = await api('topics/' + destination + '/replies', {body, ...who()}, postingKey);
+    if (!Number.isSafeInteger(reply.id) || reply.topicId !== destination) throw new Error();
+  } catch (error) {
+    if (!error.rejected) throw new Error('Delivery uncertain. Check the discussion in Shipyard before retrying.');
+    if (readReply(destination)?.attempt === attempt) saveReply(destination,{body});
+    if (destination === state.topicId) restoreDraft(destination);
+    throw error;
+  }
+  if (readReply(destination)?.attempt === attempt) saveReply(destination,null);
+  if (destination === state.topicId) restoreDraft(destination);
   addReply(reply);
 });
 $('new-topic').addEventListener('click', () => {
@@ -604,6 +663,19 @@ try {
   if (mod.key) await signIn(mod.key).catch(() => {});
   renderModerator();
   await show();
+  if (state.slug === 'show-your-build' && !state.topicId && location.search === '?weekly=1' && !state.failed) {
+    const monday = new Date();
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    const title = 'What shipped · Week of ' + monday.toISOString().slice(0,10);
+    const existing = state.topics.find(item => item.title === title);
+    if (existing) await go('/discuss/show-your-build/' + existing.id, true);
+    else {
+      $('topic-form').hidden = false;
+      $('topic-title').value = title;
+      $('topic-body').placeholder = 'What shipped? Share a link, who built it, the tools and what broke.';
+      $('topic-body').focus();
+    }
+  }
   listen();
   setInterval(() => { renderTopics(); }, 60000);
 } catch {

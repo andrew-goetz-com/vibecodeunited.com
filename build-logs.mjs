@@ -121,10 +121,10 @@ export function renderBuildLogs(logs, query = '', total = logs.length) {
     '<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/build-logs.css"></head>' +
     '<body class="build-log-page"><a class="skip" href="#main">Skip to content</a>' +
     '<header class="receipt-header"><a class="brand" href="/"><img src="/favicon.svg" width="40" height="36" alt="">VibeCodeUnited</a>' +
-    '<nav aria-label="Main navigation"><a href="/">World</a><a href="/lights">Lights</a><a href="/discuss">Discuss</a><a href="/build-logs" aria-current="page">Receipts</a></nav></header>' +
+    '<nav aria-label="Main navigation"><a href="/#home">World</a><a href="/build">Shipyard</a><a href="/lights">Lights</a><a href="/discuss">Discuss</a><a href="/build-logs" aria-current="page">Receipts</a></nav></header>' +
     '<main id="main" tabindex="-1"><div class="receipt-intro"><p class="eyebrow">Build in public</p><h1>Build receipts</h1>' +
     '<p>Find what shipped, what worked and what broke. Every entry comes from an existing public build log. Time and cost are shown only as reported.</p>' +
-    '<a class="button outline" href="' + receiptRepository + '/blob/main/CONTRIBUTING.md#build-logs">Share your build log</a></div>' +
+    '<a class="button outline" href="' + receiptRepository + '/blob/main/CONTRIBUTING.md#build-logs">Share your build log</a><a class="button outline" href="/discuss/show-your-build?weekly=1">This week’s shipping thread →</a></div>' +
     '<form class="receipt-search" action="/build-logs" method="get" role="search"><label for="q">Search receipts by tool, title or workflow</label>' +
     '<div><input type="search" id="q" name="q" value="' + html(query) + '" placeholder="Try WebGL, Railway or tests"><button class="button primary" type="submit">Search</button>' +
     (query.trim() ? '<a href="/build-logs">Clear search</a>' : '') + '</div></form><p class="receipt-count">' + html(count) +

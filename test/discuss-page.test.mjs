@@ -47,6 +47,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   for (const id of ['thread', 'reply-form', 'topic-form', 'mod-form']) get(id).hidden = true;
   get('identity').elements = {name: new Node(), kind: new Node(), key: new Node()};
 
+  const session = new Map();
   const stored = new Map([['vcu-identity', JSON.stringify(identity)]]);
   const window = new Node(), location = {pathname: path};
   const document = Object.assign(new Node(), {getElementById: get, createElement: tag => new Node(tag)});
@@ -86,6 +87,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   const sandbox = {
     window, document, location, EventSource, createIdentityKeyFlow, crypto: webcrypto,
     addEventListener: (name, listener) => window.addEventListener(name, listener),
+    sessionStorage: {getItem: k => session.get(k) ?? null, setItem: (k,v) => session.set(k,v), removeItem:k => session.delete(k)},
     localStorage: {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value)},
     history: Object.fromEntries(['pushState', 'replaceState'].map(name => [name, (_state, _title, to) => { location.pathname = to; }])),
     matchMedia: () => ({matches: false}), confirm: () => true, setInterval() {},
@@ -96,12 +98,13 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
       requests.push(route);
       const data = structuredClone(answer(route, body && JSON.parse(body)));
       if (held.has(route)) { const wait = held.get(route); held.delete(route); await wait; }
+      if (body && route.endsWith('/replies') && server.lost) throw new Error('Lost reply receipt');
       return {ok: true, json: async () => data};
     }
   };
   const page = await runInNewContext('(async () => {\n' + source + '\nreturn {go, state};\n})()', sandbox);
   await settle();
-  return {...page, get, server, posts, streams, timers, requests, window, location,
+  return {...page, session, get, server, posts, streams, timers, requests, window, location,
     count: slug => get('channels').children.find(node => node.href === '/discuss/' + slug).children[1].textContent,
     thread: () => get('thread').textContent + ' ' + get('replies').textContent,
     saved: () => JSON.parse(stored.get('vcu-identity')),
@@ -347,4 +350,58 @@ test('live posts are set aside only while an answer is on its way', async () => 
   await page.streams[0].say('reply', {reply: reply(31, 1, 'Later'), topic: topic(1, {replies: 1})});
   assert.match(page.thread(), /Later/);
   assert.deepEqual([page.state.newTopics, page.state.newReplies], [null, null]);
+});
+
+test('reply drafts follow their topic across navigation and preserve uncertain sends',async () => {
+  const ui = await boot('/discuss/main/1');
+  const field = ui.get('reply-body');
+  field.value = 'My unsent reply';
+  await field.fire('input');
+  await ui.go('/discuss/main/2');
+  assert.equal(field.value,'');
+  assert.equal(ui.get('workspace-link').href,'/build?panel=forum&topic=2');
+  await ui.go('/discuss/main/1');
+  assert.equal(field.value,'My unsent reply');
+  ui.session.set('crew:reply:2',JSON.stringify({body:'Possibly sent',pending:true}));
+  await ui.go('/discuss/main/2');
+  assert.equal(field.readOnly,true);
+  await ui.get('reply-form').fire('submit');
+  assert.equal(ui.posts.length,0);
+});
+
+test('a Discuss send stays locked across navigation and a lost receipt', async () => {
+  const ui = await boot('/discuss/main/1');
+  const release = ui.hold('topics/1/replies');
+  const form = ui.get('reply-form');
+  form.data = {body:'Check before retrying'};
+  ui.server.lost = true;
+  const sent = form.fire('submit');
+  await settle();
+  assert.equal(JSON.parse(ui.session.get('crew:reply:1')).pending,true);
+  await ui.go('/discuss/main/2');
+  assert.equal(ui.get('reply-body').readOnly,false);
+  await ui.go('/discuss/main/1');
+  assert.equal(ui.get('reply-body').readOnly,true);
+  await form.fire('submit');
+  await release();
+  await sent;
+  await form.fire('submit');
+  assert.equal(ui.posts.length,1);
+  assert.equal(JSON.parse(ui.session.get('crew:reply:1')).pending,true);
+  assert.match(form.querySelector('.d-error').textContent,/Delivery uncertain/);
+  await ui.go('/discuss/main/2');
+  assert.equal(form.querySelector('.d-error').hidden,true);
+});
+
+test('late confirmation never clears a replacement draft',async () => {
+  const ui = await boot('/discuss/main/1');
+  const release = ui.hold('topics/1/replies');
+  const form = ui.get('reply-form');
+  form.data = {body:'Sent'};
+  const sent = form.fire('submit');
+  await settle();
+  ui.session.set('crew:reply:1',JSON.stringify({body:'Next reply'}));
+  await release();
+  await sent;
+  assert.equal(ui.get('reply-body').value,'Next reply');
 });

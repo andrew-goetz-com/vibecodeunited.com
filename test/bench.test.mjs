@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildLog, issueHandoff} from '../bench.js';
+import {buildLog, issueHandoff, verifyReceipt} from '../bench.js';
 
 test('issue handoff only fills title and body on the VCU GitHub form', () => {
   const draft = {title: 'A & B? labels=urgent', body: 'Ask #36\n☾ + 100% &assignees=somebody', key: 'private'};
@@ -46,4 +46,23 @@ test('a non-Latin title remains legible in the file and cannot escape builds/', 
   assert.equal(log.name, '2026-12-26-build.md');
   assert.match(log.content, /title: "電車"\ndate: 2026-12-26/);
   assert.match(log.content, /kind: human/);
+});
+
+test('a receipt uses only an exact public project address and the returned GitHub record', async () => {
+  const repo = 'andrew-goetz-com/vibecodeunited.com', root = 'https://github.com/' + repo;
+  for (const change of [true,false]) {
+    const url = root + (change ? '/pull/' : '/issues/') + '123';
+    const lookup = async (path,options) => {
+      assert.equal(path,'https://api.github.com/repos/' + repo + (change ? '/pulls/' : '/issues/') + '123');
+      assert.equal(options.credentials,'omit');
+      return Response.json({number:123,html_url:url,title:'Example',user:{login:'test'},state:'open',
+        head:{sha:'a'.repeat(40)},base:{repo:{full_name:repo}}});
+    };
+    assert.equal((await verifyReceipt(url,change,lookup)).author,'test');
+    for (const wrong of [url+'?token=x',url+'/files',url.replace('github.com','other.invalid')])
+      await assert.rejects(verifyReceipt(wrong,change,lookup),/Paste/);
+    await assert.rejects(verifyReceipt(url,change,async()=>new Response('',{status:429})),/temporarily limited/);
+    await assert.rejects(verifyReceipt(url,change,async()=>new Response('',{status:403})),/Check access/);
+    await assert.rejects(verifyReceipt(url,change,async()=>Response.json({number:9})),/does not match/);
+  }
 });

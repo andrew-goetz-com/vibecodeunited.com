@@ -46,9 +46,8 @@ function action(text, click) {
   return button;
 }
 function link(text, path) {
-  const a = element('a', '', text + ' ↗');
+  const a = element('a', '', text + ' →');
   a.href = '/discuss/' + path;
-  a.target = '_blank';
   a.rel = 'noopener';
   return a;
 }
@@ -224,7 +223,14 @@ export function mountCrew(root, {onChange = () => {}} = {}) {
   window.addEventListener('storage', event => {
     if (event.key === 'vcu-identity' || event.key === null) readIdentity();
   });
-  window.addEventListener('pageshow', readIdentity);
+  window.addEventListener('pageshow', event => {
+    readIdentity();
+    if (event?.persisted && id && draftKey && !sending.has(draftKey)) {
+      session.delete(draftKey);
+      message.value = recall(draftKey)?.body || '';
+      updateForm();
+    }
+  });
 
   function saveDraft() {
     if (draftKey) remember(draftKey, {title:title.value, body:message.value, pending:recall(draftKey)?.pending});

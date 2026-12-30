@@ -136,3 +136,13 @@ body.d{display:flex;flex-direction:column;overflow:hidden}
 .d-mod button:hover{color:var(--ink);border-color:var(--muted)}
 #mod-key[hidden]{display:none}
 #mod-status{margin:0;font-size:13px;color:var(--muted)}
+
+@media(max-width:650px){
+  .d-top .brand>span{display:none}
+  .d-top nav{font-size:13px;gap:12px;overflow:auto;white-space:nowrap}
+  .d-top .brand{flex:none}
+}
+@media(max-width:390px){
+  .d-top{padding-inline:8px;gap:8px}
+  .d-top nav{gap:9px;font-size:12px}
+}
