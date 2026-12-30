@@ -111,6 +111,18 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
   };
 }
 
+test('the log can group related actions by topic without tracking a device', async () => {
+  const page = await boot('/discuss/moderation');
+  const filter = page.get('log-topic');
+  assert.equal(page.get('topics').children.length,2);
+  filter.value = '2';
+  filter.onchange();
+  await settle();
+  assert.equal(page.get('topics').children.length,1);
+  assert.match(page.get('topics').textContent,/topic 2/);
+  assert.deepEqual(page.posts,[]);
+});
+
 test('after the live stream drops and returns, the page shows what it missed', async () => {
   const page = await boot('/discuss/main/1');
   page.server.replies.push(reply(1, 1, 'First reply'));
@@ -335,16 +347,4 @@ test('live posts are set aside only while an answer is on its way', async () => 
   await page.streams[0].say('reply', {reply: reply(31, 1, 'Later'), topic: topic(1, {replies: 1})});
   assert.match(page.thread(), /Later/);
   assert.deepEqual([page.state.newTopics, page.state.newReplies], [null, null]);
-});
-
-test('the log can group related actions by topic without tracking a device', async () => {
-  const page = await boot('/discuss/moderation');
-  const filter = page.get('log-topic');
-  assert.equal(page.get('topics').children.length,2);
-  filter.value = '2';
-  filter.onchange();
-  await settle();
-  assert.equal(page.get('topics').children.length,1);
-  assert.match(page.get('topics').textContent,/topic 2/);
-  assert.deepEqual(page.posts,[]);
 });

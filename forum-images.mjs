@@ -43,6 +43,13 @@ export async function checkReceipt(number, marker) {
     && issue.body?.trim() === marker;
 }
 
+export function eraseImages(db, target, id) {
+  // Permanent removal must also work after the operator disables uploads.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='forum_images'").get()) return;
+  db.prepare("UPDATE forum_images SET bytes=NULL,status='removed' WHERE " +
+    (target === 'topic' ? 'topic=?' : "target='reply' AND post=?")).run(id);
+}
+
 export function imageReview({db, policy, Problem, atomically, visible, reviewer, reviewers, check = checkReceipt}) {
   const {requiredApprovals, requiredRejections, maxSide, maxPending} = policy;
   if (![requiredApprovals, requiredRejections, maxSide, maxPending].every(n => Number.isSafeInteger(n) && n > 0))
@@ -149,10 +156,6 @@ export function imageReview({db, policy, Problem, atomically, visible, reviewer,
   }
   return {
     stage, decide,
-    remove(target, id) {
-      db.prepare("UPDATE forum_images SET bytes=NULL,status='removed' WHERE " +
-        (target === 'topic' ? 'topic=?' : "target='reply' AND post=?")).run(id);
-    },
     show(post, target) {
       if (post.hidden) return post;
       const row = summary.get(target, post.id);

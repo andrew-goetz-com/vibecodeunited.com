@@ -17,7 +17,7 @@
 import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash, createHmac, randomBytes} from 'node:crypto';
-import {imageReview} from './forum-images.mjs';
+import {eraseImages, imageReview} from './forum-images.mjs';
 import {EventEmitter} from 'node:events';
 
 let sqlite = null;
@@ -504,7 +504,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const entry = {action, target, targetId: id, topicId: topic.id, channel: topic.channel, moderator: moderator.name, kind: moderator.kind, reason, at: now};
       // The action and its public log entry are one transaction: neither is saved without the other.
       atomically(() => {
-        if (action === 'remove') review?.remove(target, id);
+        if (action === 'remove') eraseImages(db, target, id);
         if (action === 'hide') q.hide[target].run(now, moderator.name, moderator.kind, reason, id);
         else if (action === 'restore') q.hide[target].run(null, null, null, null, id);
         else if (target === 'topic') { q.removeReplies.run(id); q.removeTopic.run(id); }

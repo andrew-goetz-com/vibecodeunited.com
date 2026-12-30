@@ -151,3 +151,23 @@ for (const cause of ['hidden topic','hidden reply','policy change','reviewer rem
     await next.close();
   });
 }
+
+test('permanent moderation erases previously staged bytes while images are disabled', async t => {
+  const dbPath = file(t);
+  const first = await start(t,{dbPath});
+  await first.send(topic,null,message);
+  await first.send(reply,null,message);
+  await first.close();
+  const off = await start(t,{dbPath,images:{enabled:false}});
+  assert.equal((await off.request(queue,a)).status,404);
+  for (const target of ['replies','topics']) {
+    assert.equal((await off.request('/api/moderation/'+target+'/1',a,{action:'remove',reason:'Test'})).status,200);
+    const check = new DatabaseSync(dbPath);
+    assert.equal(check.prepare('SELECT count(*) AS n FROM forum_images WHERE bytes IS NOT NULL').get().n,target === 'topics' ? 0 : 1);
+    check.close();
+  }
+  await off.close();
+  const restarted = await start(t,{dbPath});
+  assert.equal(await restarted.first(),undefined);
+  await restarted.close();
+});
