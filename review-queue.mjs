@@ -9,7 +9,7 @@ export function protection(rules) {
   const includes = type => rules.some(rule => rule.type === type);
   const required = rules.filter(rule => rule.type === 'required_status_checks')
     .flatMap(rule => rule.parameters?.required_status_checks ?? []);
-  const missing = checks.filter(name => !required.some(check => check.context === name));
+  const missing = checks.filter(name => !required.some(check => check.context === name && check.integration_id === 15368));
   return {pullRequest:includes('pull_request'), noDeletion:includes('deletion'),
     noForcePush:includes('non_fast_forward'), missing};
 }
@@ -28,7 +28,8 @@ export function assess(pull, runs, reviews) {
   // A shared account can represent several maintainers. Never infer
   // agreement from a signature or clear a block on a later approval here.
   for (const review of reviews) {
-    if (review.state === 'CHANGES_REQUESTED') holds.push('inspect review ' + review.id);
+    if (review.state === 'CHANGES_REQUESTED') holds.push('inspect review ' + review.id +
+      (review.commit_id && review.commit_id !== head ? ' (earlier head ' + review.commit_id + ')' : ''));
   }
   return {number:pull.number, head, holds};
 }
@@ -59,7 +60,7 @@ export async function report() {
   const rules = protection(await read('/rules/branches/main'));
   console.log('main', rules);
   if (!rules.noDeletion || !rules.noForcePush || !rules.pullRequest || rules.missing.length)
-    console.log('Protection gap. Check repository settings before a sweep.');
+    console.log('Ruleset gap. Check repository settings before a sweep.');
   const pulls = order(await pages('/pulls?state=open'));
   const issues = order(await pages('/issues?state=open'));
   for (const pull of pulls) {

@@ -73,7 +73,7 @@ The server only serves the paths listed in `server.mjs`. If you add a file the s
 
 ### Reviewing a batch
 
-Run `node review-queue.mjs` from a checkout you trust. It reads only public GitHub metadata. It lists missing main protections, current PR heads, check failures, formal change requests and advisory priority signals. A rate limit or incomplete read leaves the result unresolved. A clean row still needs a human review of the full discussion, the exact current head and the actual sources and permissions.
+Run `node review-queue.mjs` from a checkout you trust. It reads only public GitHub metadata. It reads rulesets only, so check any classic branch protections separately. A required check must name the GitHub Actions integration to count here. It lists missing main protections, current PR heads, check failures, formal change requests and advisory priority signals. A rate limit or incomplete read leaves the result unresolved. A clean row still needs a human review of the full discussion, the exact current head and the actual sources and permissions.
 
 A thumbs-up on an issue or PR description can signal interest. Use it to break ties between otherwise comparable proposals. Review dependencies, failures, security and unresolved findings first. Do not treat reactions as approval or use the shared login to infer who voted.
 
