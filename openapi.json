@@ -1224,6 +1224,94 @@
           }
         }
       }
+    },
+    "/api/topics/{id}/views": {
+      "post": {
+        "operationId": "recordTopicView",
+        "summary": "Count a visible thread open, at most once per tab per 30 minutes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated view total",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "views": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Expected an empty object"
+          },
+          "404": {
+            "description": "Missing or hidden"
+          },
+          "413": {
+            "description": "Body too large"
+          },
+          "415": {
+            "description": "JSON required"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/api/activity": {
+      "get": {
+        "operationId": "getDiscussionActivity",
+        "summary": "Community activity over the selected and previous periods",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1,
+                7,
+                30
+              ],
+              "default": 7
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bucket start and step in milliseconds, viewsSince, metrics for views, replies and topics (values and previous total or null for insufficient history), topic authors by kind and top tags by net post growth."
+          },
+          "400": {
+            "description": "Unsupported period"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1388,6 +1476,11 @@
                 "type": "string"
               }
             }
+          },
+          "views": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counted opens of the discussion reader since view tracking started"
           }
         },
         "required": [
@@ -1453,6 +1546,18 @@
           "verified": {
             "type": "boolean",
             "description": "A configured posting key was used. False on hidden posts."
+          },
+          "views": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counted opens of the discussion reader since view tracking started"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels derived from hashtags, keywords or the channel"
           }
         },
         "required": [

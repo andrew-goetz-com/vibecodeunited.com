@@ -58,6 +58,9 @@ test('launch page, styles, health, and explicit static routes', async t => {
     const live = await (await fetch(base+'/discuss/main')).text();
     assert.match(live,/src="\/discuss\.js"/);
     assert.doesNotMatch(live,/\/preview\//);
+    assert.match(live,/src="\/forum-charts\.js"/);
+    assert.equal((await fetch(base+'/forum-charts.js')).status,200);
+    assert.equal((await fetch(base+'/forum-activity.mjs')).status,404);
     for (const path of ['/preview/index.html','/preview/server.mjs','/preview/../discuss.config.json','/preview/.git/config'])
       assert.equal((await fetch(base+path)).status,404,path);
   });

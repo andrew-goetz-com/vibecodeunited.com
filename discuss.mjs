@@ -18,6 +18,7 @@ import {readFileSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash, createHmac, randomBytes} from 'node:crypto';
 import {eraseImages, imageReview} from './forum-images.mjs';
+import {createActivity, topicTags} from './forum-activity.mjs';
 import {EventEmitter} from 'node:events';
 
 let sqlite = null;
@@ -221,6 +222,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     try { const result = work(); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
+  const activity = createActivity(db, channels);
   const q = {
     place: db.prepare('SELECT value FROM settings WHERE name = ?'),
     keepPlace: db.prepare('INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)'),
@@ -257,8 +259,8 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       WHERE t.hidden_at IS NULL AND r.hidden_at IS NULL
         AND t.channel IN (${Array(channels.size).fill('?').join(',')})
       ORDER BY e.seq DESC LIMIT 24`),
-    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
-    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
+    list: db.prepare('SELECT id, channel, title, substr(body, 1, 220) AS excerpt, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies, (SELECT coalesce(sum(views),0) FROM topic_views WHERE topic_id=topics.id) AS views FROM topics WHERE channel = ? AND last_at < ? AND hidden_at IS NULL ORDER BY last_at DESC, id DESC LIMIT ?'),
+    topic: db.prepare('SELECT id, channel, title, body, author, kind, code, verified, created_at AS createdAt, last_at AS lastAt, replies, (SELECT coalesce(sum(views),0) FROM topic_views WHERE topic_id=topics.id) AS views, ' + hiddenColumns + ' FROM topics WHERE id = ?'),
     replies: db.prepare('SELECT id, topic_id AS topicId, body, author, kind, code, verified, created_at AS createdAt, ' + hiddenColumns + ' FROM replies WHERE topic_id = ? ORDER BY id'),
     addTopic: db.prepare('INSERT INTO topics (id, channel, title, body, author, kind, code, verified, created_at, last_at) VALUES (' + nextId('topics', 'topic') + ', ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     addReply: db.prepare('INSERT INTO replies (id, topic_id, body, author, kind, code, verified, created_at) VALUES (' + nextId('replies', 'reply') + ', ?, ?, ?, ?, ?, ?, ?)'),
@@ -302,12 +304,13 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
   }
   const getTopic = id => {
     const row = q.topic.get(Number(id) || 0);
-    return row && withImage(present(row, {title: 'Hidden by a moderator', body: ''}), 'topic');
+    return row && withImage(present(row, {title: 'Hidden by a moderator', body: '', views: 0}), 'topic');
   };
 
   // Live updates.
   const listeners = new Set();
   const broadcast = (event, data) => {
+    activity.invalidate();
     const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
     for (const res of listeners) res.write(frame);
     bell.emit('ring');
@@ -317,6 +320,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
 
   // Posts per minute, per address. The number is in discuss.config.json.
   // Code lookups have their own, larger allowance so they never use up posts.
+  const mayView = perMinute(limits.viewsPerMinute);
   const mayPost = perMinute(limits.postsPerMinute);
   const mayLookUp = perMinute(limits.codeLookupsPerMinute);
   const allow = (req, lookup = false) => {
@@ -342,7 +346,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     if (names.has(canonicalName(author))) throw new Problem(403, 'That name requires a posting credential.');
     return {author, kind, code, verified: false};
   };
-  const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220)}; };
+  const excerpt = topic => { const {body, ...rest} = topic; return {...rest, excerpt: body.slice(0, 220), tags:topicTags({...rest, excerpt:body.slice(0,220)})}; };
 
   // Cursors are sequence numbers, not timestamps. A busy forum or a clock
   // correction cannot skip a post. Filtered pages advance past non-matches.
@@ -426,7 +430,7 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
     'GET channels/:/topics': (req, url, slug) => {
       if (!channels.has(slug)) throw new Problem(404, 'No such channel.');
       const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
-      return {channel: channels.get(slug), topics: q.list.all(slug, before, limits.topicsPerPage).map(row => ({...row, verified: !!row.verified}))};
+      return {channel: channels.get(slug), topics: q.list.all(slug, before, limits.topicsPerPage).map(row => ({...row, tags:topicTags(row), verified: !!row.verified}))};
     },
     'POST channels/:/topics': async (req, url, slug) => {
       if (!channels.has(slug)) throw new Problem(404, 'No such channel.');
@@ -444,6 +448,23 @@ export function createDiscussion({dbPath = ':memory:', limits: overrides = {}, m
       const topic = getTopic(id);
       broadcast('topic', excerpt(topic));
       return [201, topic];
+    },
+    'GET activity': (_req, url) => {
+      const days = Number(url.searchParams.get('days') ?? 7);
+      if (![1,7,30].includes(days)) throw new Problem(400, 'Choose 1, 7 or 30 days.');
+      return activity.summary(days);
+    },
+    // Only the visible reader sends this explicit ping. Agent reads, refreshes
+    // and notifications must never count or wake forum subscribers.
+    'POST topics/:/views': async (req, _url, raw) => {
+      const id = Number(raw);
+      if (!Number.isSafeInteger(id) || id<1) throw new Problem(404, 'No such topic.');
+      if (!mayView(callerAddress(req))) throw new Problem(429, 'Too many views. Try again in a minute.');
+      if (Object.keys(await readJson(req, 128)).length) throw new Problem(400, 'Send an empty JSON object.');
+      const views = activity.view(id);
+      if (views===null) throw new Problem(404, 'No such topic.');
+      for (const listener of listeners) listener.write('event: views\ndata: ' + JSON.stringify({id,views}) + '\n\n');
+      return {views};
     },
     'GET topics/:': (req, url, id) => {
       const topic = getTopic(id);
