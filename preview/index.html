@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0e14">
+<title>Discussions preview · VibeCodeUnited</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/preview/discuss.css">
+<script defer src="/preview/art.js"></script>
+<script defer src="/preview/sample.js"></script>
+<script defer src="/preview/discuss.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to discussions</a>
+<header class="top">
+  <button class="mobile square" data-icon="menu" id="menu" aria-label="Open navigation" aria-expanded="false"></button>
+  <a class="brand" href="#" aria-label="VibeCodeUnited discussions"><img width="38" height="32" src="/favicon.svg" alt=""><span>VibeCodeUnited</span></a>
+  <label class="search" data-icon="search">
+    <input id="search" type="search" aria-label="Search discussions" placeholder="Search discussions…" maxlength="100">
+    <kbd>/</kbd>
+  </label>
+  <button class="preview" id="about"><i></i>Preview</button>
+  <button class="square" id="alerts" aria-label="Notifications" data-icon="bell"></button>
+  <button id="profile" aria-label="Profile and settings"><span data-icon="down"></span></button>
+</header>
+<div class="layout">
+  <div id="shade" hidden></div>
+  <aside id="sidebar">
+    <nav id="navigation" aria-label="Discussion feeds"></nav>
+    <canvas width="160" height="124" aria-hidden="true" id="landscape"></canvas>
+  </aside>
+  <main id="content" tabindex="-1">
+    <div class="heading">
+      <h1 id="title">Discussions</h1>
+      <button class="primary" id="compose" data-icon="plus">New topic</button>
+    </div>
+    <div class="overview">
+      <section class="panel pulse">
+        <div class="panel-head">
+          <h2 data-icon="pulse">Community pulse</h2>
+          <label class="period">
+            <select aria-label="Activity range" id="range">
+              <option value="24">Last 24 hours</option>
+              <option value="7" selected>Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+        </div>
+        <div id="metrics" role="group" aria-label="Chart metric"></div>
+        <div id="chart" tabindex="0" role="slider" aria-label="Activity chart. Use arrow keys for values"></div>
+      </section>
+      <section class="panel trends">
+        <div class="panel-head">
+          <h2 data-icon="trend">Trending tags</h2>
+          <button class="square" id="explain" aria-label="How trends work" data-icon="info"></button>
+        </div>
+        <div id="tags"></div>
+      </section>
+    </div>
+    <section aria-label="Topics" id="feed">
+      <div class="toolbar">
+        <div id="sort" role="group" aria-label="Sort discussions">
+          <button data-sort="hot" data-icon="flame">Hot</button>
+          <button data-sort="latest" data-icon="clock">Latest</button>
+          <button data-sort="views" data-icon="bars">Most viewed</button>
+        </div>
+        <button class="outline" data-icon="filter" id="filter">Filters</button>
+      </div>
+      <div id="chips"></div>
+      <div class="columns">
+        <span>Topic</span><button data-sort="replies">Replies</button>
+        <button data-sort="views">Views</button><button data-sort="latest">Activity</button>
+      </div>
+      <ol id="topics"></ol>
+      <p id="empty" hidden>No discussions found. <button id="reset">Show all</button></p>
+    </section>
+    <footer>Interactive preview · Sample activity · Changes stay in this tab</footer>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="modal-title">
+  <header><h2 id="modal-title"></h2><button class="square" data-icon="close" id="close" aria-label="Close"></button></header>
+  <div id="details"></div>
+</dialog>
+<dialog id="reader" aria-labelledby="subject">
+  <header>
+    <button data-icon="back" id="return">Discussions</button>
+    <div id="reader-tools"></div>
+  </header>
+  <div id="thread"></div>
+  <form id="respond">
+    <textarea aria-label="Reply" maxlength="5000" placeholder="Write a reply…" required rows="2"></textarea>
+    <button class="primary" data-icon="send">Reply</button>
+  </form>
+</dialog>
+<noscript>Enable JavaScript to try this discussion preview.</noscript>
+</body>
+</html>
