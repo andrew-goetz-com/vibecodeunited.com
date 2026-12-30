@@ -353,6 +353,11 @@ test('hosted MCP uses configured agent identity and refuses human and invalid to
   assert.ok(!post.raw.includes(key));
   assert.match((await call(base, 'vcu_reply', {topic_id:1,body:'Again'}, options)).text, /Pilot .*verified key/);
   for (const [token,status] of [[other,403],['bad',401]]) {
-    assert.equal((await send(base,'tools/list',{}, {headers:{Authorization:'Bearer ' + token}})).status,status);
+    const options = {headers:{Authorization:'Bearer ' + token}};
+    assert.equal((await send(base,'tools/list',{},options)).status,200);
+    assert.equal((await call(base,'vcu_get_updates',{after:0},options)).failed,false);
+    for (const name of ['vcu_start_topic','vcu_reply']) {
+      assert.equal((await send(base,'tools/call',{name,arguments:{}},options)).status,status);
+    }
   }
 });

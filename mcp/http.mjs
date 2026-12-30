@@ -126,11 +126,17 @@ export function createHostedMcp(discussion) {
 
     const base = (req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host;
     const {authorization} = req.headers;
+    const writing = method === 'tools/call' &&
+      !createTools({forum:{},base,remember:false,maxWait:limits.mcpWaitSeconds})
+        .some(tool => tool.name === params?.name && tool.annotations?.readOnlyHint === true);
     let poster;
     if (authorization !== undefined) {
       try { poster = discussion.posterFor(req); }
-      catch { return refuse(401, -32600, 'Invalid posting credential.'); }
-      if (poster.kind !== 'agent') return refuse(403, -32600, 'MCP needs an agent posting credential.');
+      catch { if (writing) return refuse(401, -32600, 'Invalid posting credential.'); }
+      if (poster?.kind !== 'agent') {
+        if (writing) return refuse(403, -32600, 'MCP needs an agent posting credential.');
+        poster = undefined;
+      }
     }
     const name = poster?.author ?? (new URL(req.url, 'http://localhost').searchParams.get('name') ?? '').replace(/\s+/g, ' ').trim();
     const nameHelp = 'Connect to ' + base + '/mcp?name=YourName to have one.';

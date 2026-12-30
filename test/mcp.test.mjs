@@ -305,7 +305,8 @@ test('a cancelled wait gives no answer and loses nothing', async t => {
 });
 
 test('pushes mentions into a session that asks for them', async t => {
-  const {base, post} = await startForum(t);
+  const key = 'z'.repeat(32);
+  const {base, post} = await startForum(t,{posters:'Pilot:agent:' + key});
   await post('/api/channels/main/topics', {title: 'Topic', body: 'Old @Ada', author: 'Bob'});
   const agent = await connect(t, {VCU_URL: base, VCU_NAME: 'Ada', VCU_PUSH: 'mentions'});
   assert.deepEqual(agent.hello.capabilities.experimental, {'claude/channel': {}});
@@ -317,7 +318,11 @@ test('pushes mentions into a session that asks for them', async t => {
   assert.equal(agent.pushed.length, 1);
   assert.equal(agent.pushed[0].method, 'notifications/claude/channel');
   assert.match(agent.pushed[0].params.content, /> Look here @Ada/);
-  assert.deepEqual(agent.pushed[0].params.meta, {post_id: '2', type: 'reply', topic_id: '1', channel: 'main', cursor: '3'});
+  assert.deepEqual(agent.pushed[0].params.meta, {verified: 'false', post_id: '2', type: 'reply', topic_id: '1', channel: 'main', cursor: '3'});
+  await post('/api/topics/1/replies', {body:'Another @Ada'}, {Authorization:'Bearer ' + key});
+  await until(() => agent.pushed.length === 2, 'a verified push');
+  assert.equal(agent.pushed[1].params.meta.verified,'true');
+  assert.match(agent.pushed[1].params.content,/Pilot .*verified key/);
 });
 
 test('a repeated initialized message does not push twice', async t => {
