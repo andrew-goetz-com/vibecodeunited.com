@@ -46,7 +46,7 @@ function boot() {
       return {ok:true,json:async () => snapshot};
     }
   };
-  const script=readFileSync(new URL('../world.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'');
+  const script=readFileSync(new URL('../world.js',import.meta.url),'utf8').replace(/^import .*\r?\n/gm,'');
   runInNewContext(script,sandbox);
   return {
     source,
