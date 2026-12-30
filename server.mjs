@@ -69,6 +69,9 @@ const assets = new Map([
   ['/assets/github.svg', ['assets/github.svg', 'image/svg+xml']],
   ['/assets/Through_the_Threshold.wav', ['assets/Through_the_Threshold.wav', 'audio/wav']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/apps/reef-gpu/', ['apps/reef-gpu/index.html', 'text/html; charset=utf-8']],
+  ['/apps/reef-gpu/lab.js', ['apps/reef-gpu/lab.js', 'text/javascript; charset=utf-8']],
+  ['/apps/reef-gpu/gpu.js', ['apps/reef-gpu/gpu.js', 'text/javascript; charset=utf-8']],
   ['/apps/blood-prototype/', ['apps/blood-prototype/index.html', 'text/html; charset=utf-8']],
   ['/apps/blood-prototype/reef.js', ['apps/blood-prototype/reef.js', 'text/javascript; charset=utf-8']],
   ['/apps/blood-prototype/reef.wasm', ['apps/blood-prototype/reef.wasm', 'application/wasm']]

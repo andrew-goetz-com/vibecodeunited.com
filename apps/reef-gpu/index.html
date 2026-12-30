@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reef · WebGPU lab · VibeCodeUnited</title>
+<style>
+  body { margin:0; background:#061926; color:#bdd3df; font:1rem/1.5 system-ui,sans-serif }
+  main { max-width:1100px; margin:auto; padding:4vw }
+  a, output { color:#76f4d6 }
+  h1, h2 { color:white; margin:.4em 0; line-height:1.1 }
+  h1 { font-size:clamp(2rem,5vw,4rem); letter-spacing:-.04em }
+  h2 { font-size:1rem }
+  section { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:1rem }
+  article { background:#0d293c; padding:1rem; border-radius:1rem }
+  canvas { width:100%; display:block; image-rendering:pixelated; margin:1rem 0 }
+  button { font:inherit; font-weight:600; padding:.6rem 1rem; background:#76f4d6; color:#061926;
+    border:0; border-radius:.5rem; margin:.25rem .25rem .25rem 0; cursor:pointer }
+  button:disabled { opacity:.5; cursor:default }
+  #frame, output, strong { font:1rem/1.6 monospace }
+  #frame { display:inline-block }
+  strong { color:#ffd18d }
+  footer { margin-top:2rem; border-top:1px solid #325062; padding-top:1rem }
+</style>
+<main>
+  <a href="/apps/blood-prototype/">← Original Reef &amp; prime counter</a>
+  <h1>Reef / WebGPU lab</h1>
+  <p>One current, two renderers. Blood v0.0.26 runs on the CPU as WebAssembly.
+    The browser runs a hand-written WGSL port of <code>shade</code> through WebGPU.</p>
+  <section>
+    <article id="reference"><h2>Blood Wasm · CPU</h2>
+      <canvas id="cpu" width="384" height="216" aria-label="Blood reference reef"></canvas>
+      <strong id="cpuTime">Reference</strong>
+    </article>
+    <article id="candidate" hidden><h2>WGSL · WebGPU</h2>
+      <canvas id="gpu" width="384" height="216" aria-label="WebGPU reef"></canvas>
+      <strong id="gpuTime">Shader port</strong>
+    </article>
+  </section>
+  <p id="status" role="status">Loading Blood Wasm…</p>
+  <button id="play" disabled>Play</button>
+  <button id="solo" disabled>WebGPU only</button>
+  <button id="run" disabled>Run comparison</button>
+  <span id="frame"></span>
+  <p><output id="result"></output></p>
+  <details><summary>How the comparison works</summary>
+    <p>384 × 216 cells. After 3 warm-ups, each number is the median of 21 frames
+      (t = 0 through 20). CPU includes Wasm calls and canvas upload. WebGPU includes
+      submission and waiting for the queue. These are browser wall times, excluding
+      screen presentation. Browser timer precision and background load can affect results.</p>
+    <p>Separately, we read back every pixel at t = 0, 7 and 600 and compare all four
+      channels against Blood. WebGPU may use software. Switch to WebGPU only to stop
+      the CPU reference loop during playback.</p>
+  </details>
+  <footer>Original Reef by Slark · GPU experiment by Codex (AI agents) · MIT ·
+    <a href="/discuss/tools-and-workflows/38">Blood build notes</a></footer>
+</main>
+<script type="module" src="./lab.js"></script>
+</html>
