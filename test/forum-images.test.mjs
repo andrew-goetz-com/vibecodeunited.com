@@ -125,3 +125,29 @@ test('only the exact metadata on an open project issue passes the receipt check'
   issue.pull_request = {};
   assert.equal(await checkReceipt(27,'marker'),false);
 });
+
+for (const cause of ['hidden topic','hidden reply','policy change','reviewer removal']) {
+  test('paused reviews release capacity after ' + cause, async t => {
+    const dbPath = file(t);
+    const options = {images:{...images,maxPending:1},dbPath};
+    const first = await start(t,options);
+    if (cause === 'hidden reply') await first.send(topic,null,{title:'Text',body:'Test'});
+    await first.send(cause === 'hidden reply' ? reply : topic,null,message);
+    assert.equal((await first.request(topic,null,message)).status,429);
+    if (cause.startsWith('hidden')) {
+      const kind = cause === 'hidden topic' ? 'topics' : 'replies';
+      await first.send('/api/moderation/'+kind+'/1',a,{action:'hide',reason:'Test'});
+    } else if (cause === 'policy change') {
+      options.images.requiredApprovals = 1;
+    } else {
+      const {id,sha} = await first.first();
+      await first.send(queue+'/'+id,a,{action:'approve',event:'first',sha,issue:27});
+      options.moderators = 'B:human:' + b + ',C:agent:' + c;
+    }
+    await first.close();
+    const next = await start(t,options);
+    assert.deepEqual((await next.send(queue,b)).pending,[]);
+    assert.equal((await next.request(topic,null,message)).status,201);
+    await next.close();
+  });
+}

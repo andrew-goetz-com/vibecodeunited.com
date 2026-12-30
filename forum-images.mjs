@@ -36,7 +36,8 @@ export async function checkReceipt(number, marker) {
   const response = await fetch('https://api.github.com/repos/' + repository + '/issues/' + number, {
     headers: {'User-Agent':'VibeCodeUnited'}, signal:AbortSignal.timeout(5000), redirect:'error'
   });
-  if (!response.ok) return false;
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error('Receipt service unavailable.');
   const issue = await response.json();
   return issue.number === number && !issue.pull_request && issue.state === 'open'
     && issue.body?.trim() === marker;
@@ -75,13 +76,26 @@ export function imageReview({db, policy, Problem, atomically, visible, reviewer,
     return row;
   }
 
+  // Preserve hidden and paused records for restoration, but reserve queue
+  // capacity only for decisions the current moderator team can still make.
+  const pending = db.prepare("SELECT id,target,topic,post,policy FROM forum_images WHERE status='pending' ORDER BY rowid");
+  function eligible(row) {
+    if (row.policy !== snapshot || !visible(row)) return false;
+    const prior = votes(row.id);
+    if (prior.some(v => !reviewers.has(v.reviewer))) return false;
+    const remaining = reviewers.size - prior.length;
+    return prior.filter(v => v.action === 'approve').length + remaining >= requiredApprovals ||
+      prior.filter(v => v.action === 'reject').length + remaining >= requiredRejections;
+  }
   function stage(value, target, post, topic) {
     if (value === undefined) return;
     const bytes = value && encode(value, policy);
     if (!bytes) throw new Problem(400, 'Expected a bounded RGB image.');
     const sha = hash(bytes);
     if (denied(sha)) throw new Problem(403, 'Image refused.');
-    if (db.prepare("SELECT count(*) AS n FROM forum_images WHERE status='pending'").get().n >= maxPending)
+    if (reviewers.size < Math.max(requiredApprovals,requiredRejections))
+      throw new Problem(503, 'Image review is not configured.');
+    if (pending.all().filter(eligible).length >= maxPending)
       throw new Problem(429, 'Image review queue full.');
     db.prepare(`INSERT INTO forum_images(id,target,post,topic,sha,width,height,bytes,policy,status)
       VALUES(?,?,?,?,?,?,?,?,?,'pending')`).run(randomUUID(), target, post, topic, sha, value.width, value.height, bytes, snapshot);
@@ -113,7 +127,8 @@ export function imageReview({db, policy, Problem, atomically, visible, reviewer,
     }
     const before = current();
     let valid;
-    try { valid = await check(issue, describe(before).marker); } catch {}
+    try { valid = await check(issue, describe(before).marker); }
+    catch { throw new Problem(503, 'Review service unavailable. Retry with the same decision ID.'); }
     if (!valid) throw new Problem(409, 'Cannot confirm the metadata-only review issue.');
     return atomically(() => {
       const repeated = replay();
@@ -148,8 +163,7 @@ export function imageReview({db, policy, Problem, atomically, visible, reviewer,
       return {...post, image};
     },
     queue() {
-      const ids = db.prepare("SELECT id FROM forum_images WHERE status='pending' ORDER BY rowid").all();
-      return ids.map(({id}) => get.get(id)).filter(visible).map(describe);
+      return pending.all().filter(eligible).map(({id}) => describe(get.get(id)));
     },
     read(id, preview) {
       const row = requireVisible(id);
