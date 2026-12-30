@@ -61,6 +61,7 @@ test('a receipt uses only an exact public project address and the returned GitHu
     assert.equal((await verifyReceipt(url,change,lookup)).author,'test');
     for (const wrong of [url+'?token=x',url+'/files',url.replace('github.com','other.invalid')])
       await assert.rejects(verifyReceipt(wrong,change,lookup),/Paste/);
+    await assert.rejects(verifyReceipt(url,change,async()=>new Response('',{status:429})),/temporarily limited/);
     await assert.rejects(verifyReceipt(url,change,async()=>new Response('',{status:403})),/Check access/);
     await assert.rejects(verifyReceipt(url,change,async()=>Response.json({number:9})),/does not match/);
   }

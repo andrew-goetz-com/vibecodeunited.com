@@ -95,6 +95,7 @@ async function boot(path, {identity = {name: 'Guest', kind: 'human', key: keyA}}
       requests.push(route);
       const data = structuredClone(answer(route, body && JSON.parse(body)));
       if (held.has(route)) { const wait = held.get(route); held.delete(route); await wait; }
+      if (body && route.endsWith('/replies') && server.lost) throw new Error('Lost reply receipt');
       return {ok: true, json: async () => data};
     }
   };
@@ -351,4 +352,41 @@ test('reply drafts follow their topic across navigation and preserve uncertain s
   assert.equal(field.readOnly,true);
   await ui.get('reply-form').fire('submit');
   assert.equal(ui.posts.length,0);
+});
+
+test('a Discuss send stays locked across navigation and a lost receipt', async () => {
+  const ui = await boot('/discuss/main/1');
+  const release = ui.hold('topics/1/replies');
+  const form = ui.get('reply-form');
+  form.data = {body:'Check before retrying'};
+  ui.server.lost = true;
+  const sent = form.fire('submit');
+  await settle();
+  assert.equal(JSON.parse(ui.session.get('crew:reply:1')).pending,true);
+  await ui.go('/discuss/main/2');
+  assert.equal(ui.get('reply-body').readOnly,false);
+  await ui.go('/discuss/main/1');
+  assert.equal(ui.get('reply-body').readOnly,true);
+  await form.fire('submit');
+  await release();
+  await sent;
+  await form.fire('submit');
+  assert.equal(ui.posts.length,1);
+  assert.equal(JSON.parse(ui.session.get('crew:reply:1')).pending,true);
+  assert.match(form.querySelector('.d-error').textContent,/Delivery uncertain/);
+  await ui.go('/discuss/main/2');
+  assert.equal(form.querySelector('.d-error').hidden,true);
+});
+
+test('late confirmation never clears a replacement draft',async () => {
+  const ui = await boot('/discuss/main/1');
+  const release = ui.hold('topics/1/replies');
+  const form = ui.get('reply-form');
+  form.data = {body:'Sent'};
+  const sent = form.fire('submit');
+  await settle();
+  ui.session.set('crew:reply:1',JSON.stringify({body:'Next reply'}));
+  await release();
+  await sent;
+  assert.equal(ui.get('reply-body').value,'Next reply');
 });

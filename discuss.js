@@ -18,7 +18,7 @@ const api = async (path, body, key) => {
   const headers = {...(body && {'Content-Type': 'application/json'}), ...(key && {Authorization: 'Bearer ' + key})};
   const response = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', redirect: 'error', headers, body: body && JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'That did not work. Try again.');
+  if (!response.ok) throw Object.assign(new Error(data.error || 'That did not work. Try again.'), {rejected:response.status >= 400 && response.status < 500 && !!data.error});
   return data;
 };
 const ago = time => {
@@ -349,9 +349,20 @@ async function show(again = false) {
 }
 // The Shipyard and Discuss share the same tab-local reply draft. A pending
 // send remains locked until the author checks it in the original workspace.
+const localReplies = new Map();
+function readReply(id) {
+  try { return JSON.parse(sessionStorage.getItem('crew:reply:' + id)); }
+  catch { return localReplies.get(id); }
+}
+function saveReply(id, draft) {
+  localReplies.set(id,draft);
+  try {
+    if (draft) sessionStorage.setItem('crew:reply:' + id, JSON.stringify(draft));
+    else sessionStorage.removeItem('crew:reply:' + id);
+  } catch {}
+}
 function restoreDraft(id) {
-  let draft;
-  try { if (id) draft = JSON.parse(sessionStorage.getItem('crew:reply:' + id)); } catch {}
+  const draft = readReply(id);
   $('reply-body').value = draft?.body || '';
   $('reply-body').readOnly = !!draft?.pending;
   $('reply-form').querySelector('[type=submit]').disabled = !!draft?.pending;
@@ -361,7 +372,7 @@ function restoreDraft(id) {
 }
 $('reply-body').addEventListener('input', () => {
   if (!state.topicId || $('reply-body').readOnly) return;
-  try { sessionStorage.setItem('crew:reply:' + state.topicId, JSON.stringify({body:$('reply-body').value})); } catch {}
+  saveReply(state.topicId,{body:$('reply-body').value});
 });
 addEventListener('pageshow', event => { if (event.persisted) restoreDraft(state.topicId); });
 
@@ -417,11 +428,19 @@ function wire(form, send) {
   const button = form.querySelector('[type=submit]');
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (button.disabled) return;
     error.hidden = true;
     button.disabled = true;
     const destination = state.topicId, original = $('reply-body').value;
-    try { await send(new FormData(form)); if (form !== $('reply-form') || (destination === state.topicId && $('reply-body').value === original)) form.reset(); }
-    catch (problem) { error.textContent = problem.message; error.hidden = false; }
+    try {
+      await send(new FormData(form));
+      if (form !== $('reply-form') || (destination === state.topicId && $('reply-body').value === original)) form.reset();
+    } catch (problem) {
+      if (form !== $('reply-form') || destination === state.topicId) {
+        error.textContent = problem.message;
+        error.hidden = false;
+      }
+    }
     button.disabled = form === $('reply-form') && $('reply-body').readOnly;
   });
   form.addEventListener('keydown', event => {
@@ -439,11 +458,22 @@ wire($('reply-form'), async data => {
   if ($('reply-body').readOnly) throw new Error('Check the previous send in Shipyard first.');
   const destination = state.topicId;
   if ($('reply-form').hidden) throw new Error('The topic had not loaded yet, so this was not sent.');
-  const reply = await api('topics/' + state.topicId + '/replies', {body: data.get('body'), ...who()}, postingKey);
+  const body = data.get('body');
+  const attempt = newKey();
+  saveReply(destination,{body,pending:true,attempt});
+  restoreDraft(destination);
+  let reply;
   try {
-    const key = 'crew:reply:' + destination;
-    if (JSON.parse(sessionStorage.getItem(key))?.body === data.get('body')) sessionStorage.removeItem(key);
-  } catch {}
+    reply = await api('topics/' + destination + '/replies', {body, ...who()}, postingKey);
+    if (!Number.isSafeInteger(reply.id) || reply.topicId !== destination) throw new Error();
+  } catch (error) {
+    if (!error.rejected) throw new Error('Delivery uncertain. Check the discussion in Shipyard before retrying.');
+    if (readReply(destination)?.attempt === attempt) saveReply(destination,{body});
+    if (destination === state.topicId) restoreDraft(destination);
+    throw error;
+  }
+  if (readReply(destination)?.attempt === attempt) saveReply(destination,null);
+  if (destination === state.topicId) restoreDraft(destination);
   addReply(reply);
 });
 $('new-topic').addEventListener('click', () => {

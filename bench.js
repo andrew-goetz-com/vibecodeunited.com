@@ -1,4 +1,4 @@
-// World and Code keep this same workbench mounted. Only the public feed is fetched.
+// World and Code keep this same workbench mounted. Receipt checks fetch only a public project record on request.
 const project = 'andrew-goetz-com/vibecodeunited.com';
 const repo = 'https://github.com/' + project;
 
@@ -83,6 +83,8 @@ export async function verifyReceipt(value, change, request = fetch) {
   const url = prefix + number;
   const response = await request('https://api.github.com/repos/' + project + (change ? '/pulls/' : '/issues/') + number,
     {redirect:'error', credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(10000)});
+  if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0'))
+    throw new Error('GitHub temporarily limited lookups. Try again later.');
   if (!response.ok) throw new Error('GitHub could not confirm this link. Check access and try again.');
   const item = await response.json();
   if (item.html_url !== url || item.number !== Number(number) || !item.user?.login || !item.title ||
