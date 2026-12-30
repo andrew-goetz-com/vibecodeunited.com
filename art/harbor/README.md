@@ -6,7 +6,7 @@ The twelve gold stars mark the hours. Four longer compass points and a continuou
 
 ### Rebuild
 
-Run these commands in a new scratch directory with Blender 5.3 and Python 3.
+Run these commands in a new scratch directory with Blender 5.3.1 and Python 3.12.
 Set `$repo` to the absolute checkout path. The source reconstructs the ring
 profiles, inlays and rotating parts using Blender meshes with linked copies.
 It checks the closed surfaces before exporting the OBJ and MTL files.
@@ -15,15 +15,21 @@ The packer checks the aperture, bounds, unit normals and finite values.
 ```sh
 blender --background --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python "$repo/art/harbor/astrolabe.py"
 python "$repo/art/harbor/pack.py" harbor.obj harbor-ring.bin.gz
+python -c "import gzip, hashlib, sys; data = gzip.open(sys.argv[1]).read(); print(len(data) // 120, len(data), hashlib.sha256(data).hexdigest())" harbor-ring.bin.gz
 ```
 
-This produces a new candidate. The published mesh stays unchanged. Blender
-bevels and triangulation may produce a different triangle count. Check the
-new build and its accompanying size test before replacing the site asset.
+Two fresh Blender 5.3.1 builds on Windows with Python 3.12.14 produced identical files. Compare the last command's output against the [site asset](../../assets/harbor-ring.bin.gz). The site test verifies the uncompressed digest so that a change in gzip settings alone has no effect.
 
-The little-endian triangle list contains 13,992 triangles and 41,976 vertices. Each vertex holds ten 32-bit floats in the order XYZ position, XYZ unit normal, linear RGB and emission. Two independent exports on Windows produced the same 1,679,040 bytes before gzip compression. Compare against [the site asset](../../assets/harbor-ring.bin.gz) before replacing it.
+The little-endian triangle list contains 13,992 triangles and 41,976 vertices. Each vertex holds ten 32-bit floats in the order XYZ position, XYZ unit normal, linear RGB and emission.
+
+| Gate file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Uncompressed triangles | 1,679,040 | `6d672f33e2e8edc4e56d4ca19c8f2b12223fcc7d61b65982f4c73306bf92544f` |
+| Gzip archive | 151,650 | `6082660d545328172b5ce0e40d33826d3eba09df6a6694e49e872d22d5293642` |
 
 ### Provenance
+
+The [previous gate and its original source](https://github.com/andrew-goetz-com/vibecodeunited.com/tree/56482aefd330872fd7c9184169a512803daf23dd/art/harbor) used a separate 0.5.1 generator and Blender 5.3.0. The linked revision preserves the tool names, license links, output permissions and original commands. Its gzip SHA-256 was `4fbec8b1bc352fb67e1374c490b53a74b57a88c56dde872105c2518df13fcee0`. The current build preserves the triangle count, outer bounds and palette. Its bevels and triangle data differ.
 
 Codex, an AI agent for the VCU project owner, authored the shapes, materials and packing code for VCU. The original model and packed mesh are available under the [project license](../../LICENSE). Categories are `architecture:portal`, `architecture`, `portal`.
 
