@@ -126,7 +126,9 @@ export function createHostedMcp(discussion) {
 
     const base = (req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host;
     const {authorization} = req.headers;
-    const writing = method === 'tools/call' && ['vcu_start_topic','vcu_reply'].includes(params?.name);
+    const writing = method === 'tools/call' &&
+      !createTools({forum:{},base,remember:false,maxWait:limits.mcpWaitSeconds})
+        .some(tool => tool.name === params?.name && tool.annotations?.readOnlyHint === true);
     let poster;
     if (authorization !== undefined) {
       try { poster = discussion.posterFor(req); }

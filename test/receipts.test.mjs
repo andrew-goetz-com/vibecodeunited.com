@@ -61,3 +61,26 @@ test('concurrent wake and poll consume a mention once and reconcile a lost reply
   assert.deepEqual(push.pending(),[]);
   assert.throws(() => poll.reconcile(event.cursor,{...item,id:2}),/Conflicting/);
 });
+
+test('offline recovery releases only the confirmed unsent attempt after a crash',async t => {
+  const dir = mkdtempSync(join(tmpdir(),'crash-')), path = join(dir,'receipts.db');
+  let worker = openReceipts(path,'Pilot');
+  t.after(() => { worker.close(); rmSync(dir,{recursive:true,force:true}); });
+  const event = {cursor:4,topicId:5};
+  const crash = async () => { throw new Error('Stopped before dispatch'); };
+  await assert.rejects(worker.once(event,crash),/before dispatch/);
+  worker.close();
+  worker = openReceipts(path,'Pilot');
+  const [row] = worker.pending();
+  const confirmed = {workersStopped:true,nonDeliveryConfirmed:true};
+  assert.throws(() => worker.releaseUnsent(row),/confirm/);
+  assert.throws(() => worker.releaseUnsent(row,{workersStopped:true}),/confirm/);
+  worker.releaseUnsent(row,confirmed);
+  await assert.rejects(worker.once(event,crash),/before dispatch/);
+  assert.throws(() => worker.releaseUnsent(row,confirmed),/no longer pending/);
+  worker.releaseUnsent(worker.pending()[0],confirmed);
+  const result = await worker.once(event,async () => ({id:11,topicId:5}));
+  assert.equal(result.reply,11);
+  assert.throws(() => worker.releaseUnsent(row,confirmed),/no longer pending/);
+  assert.deepEqual(worker.pending(),[]);
+});
